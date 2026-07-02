@@ -9,7 +9,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -24,7 +23,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,14 +34,12 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -68,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import com.kaval.app.core.theme.KavalColors
 import com.kaval.app.domain.model.EmergencyAlert
 import com.kaval.app.domain.model.TrustedContact
+import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.delay
@@ -260,25 +257,43 @@ fun KavalActivityCard(
         }
         alert.errorReason?.let { Text("Issue: $it", color = KavalColors.Warning) }
         alert.audioFilePath?.let { path ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            val recording = remember(path) { File(path) }
+            val recordingAvailable = recording.exists()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f), RoundedCornerShape(14.dp))
+                    .border(1.dp, KavalColors.Trust.copy(alpha = 0.24f), RoundedCornerShape(14.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Local SOS recording", modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .combinedClickable(
-                            onClick = { onPlayRecording(path) },
-                            onLongClick = { onShareRecording(path) }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.GraphicEq, contentDescription = "Play SOS recording")
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.GraphicEq, contentDescription = null, tint = KavalColors.Trust)
+                    Column(Modifier.weight(1f)) {
+                        Text("Local SOS recording", fontWeight = FontWeight.Bold)
+                        Text(
+                            if (recordingAvailable) {
+                                "${recording.name} - ${formatFileSize(recording.length())}"
+                            } else {
+                                "Recording file is unavailable on this device"
+                            },
+                            color = KavalColors.Muted
+                        )
+                        Text("Stored inside Kaval. It is shared only when you choose Share.", color = KavalColors.Muted)
+                    }
                 }
-                IconButton(onClick = { onShareRecording(path) }) {
-                    Icon(Icons.Default.Share, contentDescription = "Share SOS recording")
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    KavalPrimaryButton(
+                        "Play in app",
+                        { onPlayRecording(path) },
+                        Modifier.weight(1f),
+                        emergency = false
+                    )
+                    KavalSecondaryButton(
+                        "Share",
+                        { onShareRecording(path) },
+                        Modifier.weight(1f)
+                    )
                 }
             }
         }
@@ -316,6 +331,16 @@ fun KavalActivityCard(
                 }
             }
         }
+    }
+}
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 KB"
+    val kilobytes = bytes / 1024.0
+    return if (kilobytes < 1024) {
+        "%.1f KB".format(kilobytes)
+    } else {
+        "%.1f MB".format(kilobytes / 1024.0)
     }
 }
 

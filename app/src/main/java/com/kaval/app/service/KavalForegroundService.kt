@@ -44,7 +44,6 @@ class KavalForegroundService : Service() {
     private var displayName: String = "Kaval User"
     private var recordAudio: Boolean = false
     private var recordingStarted = false
-    private var chunkIndex = 0
     private var startedAtMillis = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -86,8 +85,7 @@ class KavalForegroundService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Kaval:SosAudio")
             .apply { acquire(MAX_TOTAL_DURATION_MS) }
         startedAtMillis = System.currentTimeMillis()
-        chunkIndex = 0
-        startRecordingChunk()
+        startRecordingFile()
         recordingStarted = true
         ioScope.launch {
             delay(MAX_TOTAL_DURATION_MS)
@@ -181,11 +179,11 @@ class KavalForegroundService : Service() {
         mapsLink = "https://maps.google.com/?q=$latitude,$longitude"
     )
 
-    private fun startRecordingChunk() {
+    private fun startRecordingFile() {
         val directory = File(filesDir, "sos/$incidentId").apply { mkdirs() }
         outputFile = File(
             directory,
-            "sos_audio_${System.currentTimeMillis()}_${chunkIndex}.m4a"
+            "sos_recording_${System.currentTimeMillis()}.m4a"
         )
         recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             MediaRecorder(this)
@@ -199,28 +197,16 @@ class KavalForegroundService : Service() {
             setAudioSamplingRate(16_000)
             setAudioEncodingBitRate(32_000)
             setOutputFile(outputFile!!.absolutePath)
-            setMaxDuration(CHUNK_DURATION_MS.toInt())
+            setMaxDuration(MAX_TOTAL_DURATION_MS.toInt())
             setOnInfoListener { _, what, _ ->
                 if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {
-                    mainHandler.post { rotateChunk() }
+                    mainHandler.post { stopAudioRecording() }
                 }
             }
             prepare()
             start()
         }
         persistAudioPath(outputFile!!.absolutePath)
-    }
-
-    private fun rotateChunk() {
-        if (!recordingStarted ||
-            System.currentTimeMillis() - startedAtMillis >= MAX_TOTAL_DURATION_MS
-        ) {
-            stopSelf()
-            return
-        }
-        releaseRecorder(deleteInvalidFile = false)
-        chunkIndex += 1
-        runCatching { startRecordingChunk() }.onFailure { stopSelf() }
     }
 
     private fun stopAudioRecording() {
@@ -315,7 +301,6 @@ class KavalForegroundService : Service() {
         private const val EXTRA_DISPLAY_NAME = "display_name"
         private const val EXTRA_RECORD_AUDIO = "record_audio"
         private const val ACTION_STOP_AUDIO = "com.kaval.app.STOP_SOS_AUDIO"
-        private const val CHUNK_DURATION_MS = 60_000L
         private const val MAX_TOTAL_DURATION_MS = 10 * 60 * 1000L
         private const val LOCATION_INTERVAL_MS = 12_000L
         private const val MIN_LOCATION_INTERVAL_MS = 10_000L

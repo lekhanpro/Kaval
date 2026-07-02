@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Menu
@@ -580,6 +581,7 @@ fun ActivityLogScreen(
 ) {
     val context = LocalContext.current
     var recordingPath by remember { mutableStateOf<String?>(null) }
+    val recordings = remember(alerts) { alerts.filter { it.audioFilePath != null } }
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
@@ -612,6 +614,41 @@ fun ActivityLogScreen(
                     { exportLauncher.launch("kaval-incident-log.csv") },
                     Modifier.fillMaxWidth()
                 )
+            }
+        }
+        if (recordings.isNotEmpty()) {
+            item {
+                KavalSectionHeader(
+                    "Local recordings",
+                    "SOS audio is stored inside this app. Play it here or share it manually."
+                )
+            }
+            items(recordings.take(3), key = { "recording-${it.id}" }) { alert ->
+                KavalGlassCard {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.GraphicEq, contentDescription = null, tint = KavalColors.Trust)
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+                                    .format(Date(alert.timestamp)),
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(alert.audioFilePath?.let { File(it).name }.orEmpty(), color = KavalColors.Muted)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KavalPrimaryButton(
+                            "Play",
+                            { alert.audioFilePath?.let { recordingPath = it } },
+                            Modifier.weight(1f)
+                        )
+                        KavalSecondaryButton(
+                            "Share",
+                            { alert.audioFilePath?.let { shareRecording(context, it) } },
+                            Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         }
         if (alerts.isEmpty()) {
@@ -675,7 +712,14 @@ private fun RecordingPlayerSheet(path: String, onDismiss: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("SOS recording", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(file.name, color = KavalColors.Muted)
+            Text(
+                if (file.exists()) file.name else "Recording file is unavailable on this device",
+                color = KavalColors.Muted
+            )
+            Text(
+                "Stored locally inside Kaval. It is not uploaded and leaves this phone only if you share it.",
+                color = KavalColors.Muted
+            )
             IconButton(
                 onClick = {
                     if (player == null) return@IconButton
@@ -699,7 +743,7 @@ private fun RecordingPlayerSheet(path: String, onDismiss: () -> Unit) {
                 enabled = player != null
             )
             Text("${formatDuration(position)} / ${formatDuration(duration)}", color = KavalColors.Muted)
-            Text("Long-press the recording icon in the Incident Log to share.", color = KavalColors.Muted)
+            Text("Open Incident Log > Local recordings to play or share later.", color = KavalColors.Muted)
         }
     }
 }

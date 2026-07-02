@@ -323,7 +323,7 @@ private fun StatusPanel(state: KavalUiState) {
             )
             EmergencyStatusRow(
                 label = "Audio",
-                value = if (alert?.audioFilePath != null) "Recording locally" else "Skipped or starting"
+                value = if (alert?.audioFilePath != null) "Saved in Incident Log" else "Starting or disabled"
             )
         }
     }
