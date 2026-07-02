@@ -107,6 +107,23 @@ fun EmergencyFlowScreen(
     val flow by flowViewModel.state.collectAsStateWithLifecycle()
     var alarm by remember { mutableStateOf<Ringtone?>(null) }
     EmergencyOrientationLock()
+    val startAlarm = {
+        val audioManager = context.getSystemService(AudioManager::class.java)
+        audioManager.setStreamVolume(
+            AudioManager.STREAM_ALARM,
+            audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM),
+            0
+        )
+        alarm?.stop()
+        alarm = RingtoneManager.getRingtone(
+            context,
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        ).also { it.play() }
+    }
+    val stopAlarm = {
+        alarm?.stop()
+        alarm = null
+    }
 
     DisposableEffect(Unit) {
         onDispose { alarm?.stop() }
@@ -161,16 +178,19 @@ fun EmergencyFlowScreen(
                 },
                 onSafe = { flowViewModel.setSafeConfirmationVisible(true) },
                 onCall112 = { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112"))) },
+                onAlarm = startAlarm,
                 onStopRecording = onStopRecording,
                 onMuteCard = { flowViewModel.setHelpCardVisible(true) }
             )
 
             EmergencyFlowStage.CRITICAL -> CriticalActions(
+                state = state,
                 onSafe = { flowViewModel.setSafeConfirmationVisible(true) },
                 onStillInDanger = {
                     onGuardianUpdate("STILL_IN_DANGER", "Confirmed still in danger. Monitor location and call immediately.")
                 },
                 onCall112 = { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112"))) },
+                onAlarm = startAlarm,
                 onStopRecording = onStopRecording
             )
 
@@ -194,23 +214,8 @@ fun EmergencyFlowScreen(
                     flowViewModel.escalateToClassD()
                     onGuardianUpdate("DANGER_ESCALATED", "Situation worsened. Police help may be needed immediately.")
                 },
-                onAlarm = {
-                    val audioManager = context.getSystemService(AudioManager::class.java)
-                    audioManager.setStreamVolume(
-                        AudioManager.STREAM_ALARM,
-                        audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM),
-                        0
-                    )
-                    alarm?.stop()
-                    alarm = RingtoneManager.getRingtone(
-                        context,
-                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                    ).also { it.play() }
-                },
-                onSilent = {
-                    alarm?.stop()
-                    alarm = null
-                },
+                onAlarm = startAlarm,
+                onSilent = stopAlarm,
                 onMuteCard = { flowViewModel.setHelpCardVisible(true) },
                 onRestartAssessment = flowViewModel::restartAssessment
             )
@@ -225,13 +230,17 @@ fun EmergencyFlowScreen(
         if (flow.safeConfirmationVisible) {
             AlertDialog(
                 onDismissRequest = { flowViewModel.setSafeConfirmationVisible(false) },
-                title = { Text("Confirm you are safe") },
-                text = { Text("This stops emergency monitoring and sends an \"I am safe\" update to your trusted contacts.") },
+                title = { Text("Stop emergency mode?") },
+                text = {
+                    Text(
+                        "Use this only if you are physically safe. Kaval will stop live emergency monitoring and tell trusted contacts that you are safe."
+                    )
+                },
                 confirmButton = {
                     TextButton(onClick = {
                         flowViewModel.setSafeConfirmationVisible(false)
                         onSafe()
-                    }) { Text("I AM SAFE") }
+                    }) { Text("CONFIRM SAFE") }
                 },
                 dismissButton = {
                     TextButton(onClick = { flowViewModel.setSafeConfirmationVisible(false) }) {
@@ -257,28 +266,37 @@ private fun ResponseCheck(
     onCannotRespond: () -> Unit,
     onSafe: () -> Unit,
     onCall112: () -> Unit,
+    onAlarm: () -> Unit,
     onStopRecording: () -> Unit,
     onMuteCard: () -> Unit
 ) {
     val alert = state.alerts.firstOrNull()
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Text("EMERGENCY ACTIVE", color = EmergencyRed, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("SOS active", color = EmergencyRed, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                "Since ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(alert?.timestamp ?: System.currentTimeMillis()))}",
-                color = EmergencyMuted,
-                fontSize = 12.sp
+                "Stay near people if you can. Help updates are being sent.",
+                color = Color.White,
+                fontSize = 24.sp,
+                lineHeight = 30.sp,
+                fontWeight = FontWeight.Bold
             )
+            Text("Started ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(alert?.timestamp ?: System.currentTimeMillis()))}", color = EmergencyMuted, fontSize = 12.sp)
         }
         item {
             StatusPanel(state)
         }
         item {
-            Spacer(Modifier.height(8.dp))
-            Text("Can you respond?", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Surface(color = EmergencySurfaceRaised, shape = RoundedCornerShape(8.dp)) {
+                Text(
+                    "If you cannot speak, tap Cannot speak. Kaval will keep the flow quiet and guardian-facing.",
+                    color = Color.White,
+                    modifier = Modifier.padding(14.dp),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            }
         }
-        item { EmergencyButton("YES - I'M HERE", EmergencyGreen, onRespond, 64) }
-        item { EmergencyButton("NO / CAN'T RESPOND", EmergencyRed, onCannotRespond, 64) }
         item {
             LinearProgressIndicator(
                 progress = { (15 - seconds).coerceIn(0, 15) / 15f },
@@ -288,18 +306,21 @@ private fun ResponseCheck(
             )
             Text("Auto-classifying in: ${seconds.coerceAtLeast(0)}s", color = EmergencyMuted, fontSize = 12.sp)
         }
+        item { EmergencyButton("I CAN ANSWER QUESTIONS", EmergencyGreen, onRespond, 58) }
+        item { EmergencyButton("CANNOT SPEAK", EmergencyAmber, onCannotRespond, 58) }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                EmergencyButton("I AM SAFE", EmergencyGreen, onSafe, 52, Modifier.weight(1f))
+                EmergencyButton("SOUND ALARM", EmergencyRed, onAlarm, 52, Modifier.weight(1f))
                 EmergencyButton("CALL 112", EmergencyRed, onCall112, 52, Modifier.weight(1f))
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                EmergencyGhostButton("SAFE - CONFIRM", onSafe, Modifier.weight(1f))
                 EmergencyGhostButton("HELP CARD", onMuteCard, Modifier.weight(1f))
-                EmergencyGhostButton("STOP RECORDING", onStopRecording, Modifier.weight(1f))
             }
         }
+        item { EmergencyGhostButton("STOP RECORDING ONLY", onStopRecording) }
     }
 }
 
@@ -349,29 +370,46 @@ private fun EmergencyStatusRow(label: String, value: String) {
 
 @Composable
 private fun CriticalActions(
+    state: KavalUiState,
     onSafe: () -> Unit,
     onStillInDanger: () -> Unit,
     onCall112: () -> Unit,
+    onAlarm: () -> Unit,
     onStopRecording: () -> Unit
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text(
-            "CRITICAL - UNABLE TO RESPOND",
-            color = EmergencyRed,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(bottom = 22.dp)
-        )
-        EmergencyButton("I AM SAFE", Color(0xFF1B5E20), onSafe, 80)
-        Spacer(Modifier.height(12.dp))
-        EmergencyButton("STILL IN DANGER", EmergencyAmber, onStillInDanger, 80)
-        Spacer(Modifier.height(12.dp))
-        EmergencyButton("CALL 112", Color(0xFFB71C1C), onCall112, 80)
-        Spacer(Modifier.height(12.dp))
-        EmergencyGhostButton("STOP RECORDING", onStopRecording, Modifier.height(80.dp))
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Text("Cannot speak mode", color = EmergencyRed, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                "Stay quiet. Tap only what you need.",
+                color = Color.White,
+                fontSize = 26.sp,
+                lineHeight = 31.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text("Guardian update is being handled silently.", color = EmergencyMuted, fontSize = 13.sp)
+        }
+        item { StatusPanel(state) }
+        item {
+            Surface(color = Color(0xFF10231F), shape = RoundedCornerShape(8.dp)) {
+                Text(
+                    "Do not answer calls if speaking is unsafe. Keep live tracking active.",
+                    color = Color.White,
+                    modifier = Modifier.padding(14.dp),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            }
+        }
+        item { EmergencyButton("STILL IN DANGER", EmergencyAmber, onStillInDanger, 70) }
+        item { EmergencyButton("CALL 112", Color(0xFFB71C1C), onCall112, 70) }
+        item { EmergencyButton("SOUND ALARM", EmergencyRed, onAlarm, 70) }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                EmergencyGhostButton("SAFE - CONFIRM", onSafe, Modifier.weight(1f))
+                EmergencyGhostButton("STOP RECORDING", onStopRecording, Modifier.weight(1f))
+            }
+        }
     }
 }
 
@@ -428,14 +466,14 @@ private fun QuestionFlow(
         }
     }
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Text("SITUATION CHECK  ${questionIndex + 1}/4", color = EmergencyRed, fontSize = 13.sp)
-            Text(title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-            Text("Auto-skip in ${seconds}s", color = EmergencyMuted, fontSize = 12.sp)
+            Text("Quick safety check ${questionIndex + 1}/4", color = EmergencyRed, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(title, color = Color.White, fontSize = 28.sp, lineHeight = 33.sp, fontWeight = FontWeight.Bold)
+            Text("Tap one option. If you cannot answer, Kaval skips in ${seconds}s.", color = EmergencyMuted, fontSize = 13.sp)
         }
         items(options) { option ->
-            EmergencyGhostButton(option.label, {
+            EmergencyOptionButton(option.label, {
                 val updated = when (val value = option.value) {
                     is SituationLocation -> answers.copy(location = value)
                     is SituationType -> answers.copy(situation = value)
@@ -481,7 +519,7 @@ private fun SuggestionScreen(
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("SITUATION IDENTIFIED", color = EmergencyRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Suggested next steps", color = EmergencyRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Text(
                         analysis?.title ?: "Unsafe situation",
                         color = Color.White,
@@ -596,7 +634,7 @@ private fun SuggestionScreen(
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 EmergencyButton("CALL 112", EmergencyRed, { onCall("112") }, 52, Modifier.weight(1f))
-                EmergencyButton("I AM SAFE", EmergencyGreen, onSafe, 52, Modifier.weight(1f))
+                EmergencyButton("SAFE - CONFIRM", EmergencyGreen, onSafe, 52, Modifier.weight(1f))
             }
         }
         item {
@@ -666,7 +704,7 @@ private fun ClassDActions(
         Spacer(Modifier.height(12.dp))
         EmergencyGhostButton("KEEP SILENT", onSilent, Modifier.height(80.dp))
         TextButton(onClick = onRestartAssessment, modifier = Modifier.fillMaxWidth()) {
-            Text("Review situation", color = Color(0xFF333333))
+            Text("Review situation", color = EmergencyMuted)
         }
     }
 }
@@ -773,10 +811,26 @@ private fun EmergencyButton(
     Button(
         onClick = onClick,
         modifier = modifier.fillMaxWidth().height(height.dp),
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(10.dp),
         colors = ButtonDefaults.buttonColors(containerColor = color)
     ) {
         Text(label, fontWeight = FontWeight.Bold, fontSize = if (height >= 80) 17.sp else 14.sp, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun EmergencyOptionButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth().height(64.dp),
+        shape = RoundedCornerShape(10.dp),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+    ) {
+        Text(label, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, lineHeight = 18.sp)
     }
 }
 
@@ -789,7 +843,7 @@ private fun EmergencyGhostButton(
     OutlinedButton(
         onClick = onClick,
         modifier = modifier.fillMaxWidth().height(58.dp),
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(10.dp),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
     ) {
         Text(label, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
