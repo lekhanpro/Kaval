@@ -23,27 +23,31 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContactPhone
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.LocalHospital
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Divider
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -76,12 +80,27 @@ fun KavalGlassCard(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    }
+}
+
+@Composable
+fun SectionContainer(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+    ) {
+        Column(Modifier.padding(vertical = 6.dp), content = content)
     }
 }
 
@@ -108,6 +127,11 @@ fun KavalStatusBadge(text: String, color: Color, modifier: Modifier = Modifier) 
 }
 
 @Composable
+fun StatusPill(text: String, color: Color, modifier: Modifier = Modifier) {
+    KavalStatusBadge(text, color, modifier)
+}
+
+@Composable
 fun KavalPrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, emergency: Boolean = false) {
     Button(
         onClick = onClick,
@@ -123,10 +147,20 @@ fun KavalPrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = M
 }
 
 @Composable
+fun PrimaryActionButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, emergency: Boolean = false) {
+    KavalPrimaryButton(text, onClick, modifier, emergency)
+}
+
+@Composable
 fun KavalSecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     OutlinedButton(onClick = onClick, modifier = modifier.height(50.dp), shape = RoundedCornerShape(14.dp)) {
         Text(text)
     }
+}
+
+@Composable
+fun SecondaryActionButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    KavalSecondaryButton(text, onClick, modifier)
 }
 
 @Composable
@@ -185,10 +219,22 @@ fun KavalSOSButton(onActivate: () -> Unit, modifier: Modifier = Modifier) {
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("HOLD FOR SOS", color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
-                Text("1.5s hold - 3s cancel - sends SMS + location", color = Color.White.copy(alpha = 0.86f), style = MaterialTheme.typography.labelMedium)
+                Text("Hold for SOS", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
+                Text("SMS, live tracking, local recording", color = Color.White.copy(alpha = 0.86f), style = MaterialTheme.typography.labelMedium)
             }
         }
+    }
+}
+
+@Composable
+fun GlobalSOSButton(onActivate: () -> Unit) {
+    FloatingActionButton(
+        onClick = onActivate,
+        containerColor = KavalColors.Emergency,
+        contentColor = Color.White,
+        shape = CircleShape
+    ) {
+        Text("SOS", fontWeight = FontWeight.Black)
     }
 }
 
@@ -196,7 +242,7 @@ data class KavalNavItem(val route: String, val label: String, val icon: ImageVec
 
 @Composable
 fun KavalBottomNavBar(currentRoute: String?, items: List<KavalNavItem>, onNavigate: (String) -> Unit) {
-    NavigationBar(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)) {
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
         items.forEach { item ->
             NavigationBarItem(
                 selected = currentRoute == item.route,
@@ -206,6 +252,55 @@ fun KavalBottomNavBar(currentRoute: String?, items: List<KavalNavItem>, onNaviga
             )
         }
     }
+}
+
+@Composable
+fun SettingsRow(title: String, subtitle: String, icon: ImageVector, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = KavalColors.Muted, style = MaterialTheme.typography.bodyMedium)
+        }
+        Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = KavalColors.Muted)
+    }
+}
+
+@Composable
+fun ReadinessRow(title: String, subtitle: String, ready: Boolean, icon: ImageVector = Icons.Default.CheckCircle) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = if (ready) KavalColors.Safe else KavalColors.Warning)
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = KavalColors.Muted, style = MaterialTheme.typography.bodyMedium)
+        }
+        KavalStatusBadge(if (ready) "Ready" else "Check", if (ready) KavalColors.Safe else KavalColors.Warning)
+    }
+}
+
+@Composable
+fun SectionDivider() {
+    Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
 }
 
 @Composable
@@ -359,9 +454,8 @@ fun KavalRiskCard(title: String, description: String, color: Color, icon: ImageV
 
 val BottomNavItems = listOf(
     KavalNavItem("home", "Home", Icons.Default.Home),
-    KavalNavItem("map", "Map", Icons.Default.Map),
-    KavalNavItem("helpline", "Helplines", Icons.Default.LocalHospital),
-    KavalNavItem("profile", "Profile", Icons.Default.Person)
+    KavalNavItem("map", "Maps", Icons.Default.Map),
+    KavalNavItem("helpline", "Helplines", Icons.Default.LocalHospital)
 )
 
 @Composable

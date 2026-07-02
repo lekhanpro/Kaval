@@ -94,9 +94,9 @@ data class SmsContactStatus(
 }
 
 data class AppearanceSettings(
-    val themeMode: String = "Dark",
-    val visualStyle: String = "Protective Glass",
-    val sosButtonStyle: String = "Raised Emergency Button + Pulse Ring",
+    val themeMode: String = "System Default",
+    val visualStyle: String = "Calm Blue",
+    val sosButtonStyle: String = "Comfortable",
     val colorIntensity: String = "Balanced",
     val motionLevel: String = "Standard Motion",
     val textSize: String = "Standard"

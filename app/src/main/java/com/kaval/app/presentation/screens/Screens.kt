@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
@@ -94,6 +95,10 @@ import com.kaval.app.core.components.KavalSecondaryButton
 import com.kaval.app.core.components.KavalSectionHeader
 import com.kaval.app.core.components.KavalStatusBadge
 import com.kaval.app.core.components.QuickAction
+import com.kaval.app.core.components.ReadinessRow
+import com.kaval.app.core.components.SectionContainer
+import com.kaval.app.core.components.SectionDivider
+import com.kaval.app.core.components.SettingsRow
 import com.kaval.app.BuildConfig
 import com.kaval.app.core.theme.KavalColors
 import com.kaval.app.domain.model.AppearanceSettings
@@ -140,30 +145,75 @@ fun HomeScreen(
 ) {
     KavalScreen {
         item {
-            KavalSOSButton(onActivate = onSos)
-        }
-        item {
-            KavalGlassCard {
-                KavalSectionHeader("Start Safe Journey", "Share route, ETA, and check-ins with a guardian.")
-                KavalPrimaryButton(
-                    "Start Safe Journey",
-                    onStartJourney,
-                    Modifier.fillMaxWidth()
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "Good to have you here",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "Kaval is checking the essentials before you need them.",
+                    color = KavalColors.Muted
                 )
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                QuickAction("Safety Call", Icons.Default.Phone, Modifier.weight(1f), onFakeCall)
-                QuickAction("Share Location", Icons.Default.LocationOn, Modifier.weight(1f), onShareLocation)
+            KavalSOSButton(onActivate = onSos)
+        }
+        item {
+            SectionContainer {
+                ReadinessRow(
+                    "Location enabled",
+                    state.locationState.readinessLabel(),
+                    state.locationState.status == LocationStatus.LIVE || state.locationState.status == LocationStatus.APPROXIMATE,
+                    Icons.Default.LocationOn
+                )
+                SectionDivider()
+                ReadinessRow(
+                    "Guardians active",
+                    if (state.contacts.isEmpty()) "Add at least one trusted contact" else "${state.contacts.size} contact(s) configured",
+                    state.contacts.isNotEmpty(),
+                    Icons.Default.Person
+                )
+                SectionDivider()
+                ReadinessRow(
+                    "Live tracking ready",
+                    if (state.demoMode) "Demo mode blocks real guardian alerts" else "Guardian links can be shared during SOS",
+                    !state.demoMode,
+                    Icons.Default.Map
+                )
+                SectionDivider()
+                ReadinessRow(
+                    "SMS fallback ready",
+                    if (state.demoMode) "Turn off demo mode for real SMS" else "Ready after Android SMS permission",
+                    !state.demoMode,
+                    Icons.Default.Send
+                )
             }
         }
         item {
             KavalGlassCard {
-                KavalSectionHeader("Status")
-                Text("Live Guardian Tracking: Off")
-                Text("Demo mode: ${if (state.demoMode) "On - real SMS blocked" else "Off - real SMS enabled"}")
-                Text("Location: ${state.locationState.readinessLabel()}")
+                KavalSectionHeader("Quick actions")
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    QuickAction("Guardian", Icons.Default.LocationOn, Modifier.weight(1f), onStartJourney)
+                    QuickAction("Fake call", Icons.Default.Phone, Modifier.weight(1f), onFakeCall)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    QuickAction("Test SOS", Icons.Default.Warning, Modifier.weight(1f), onSos)
+                    QuickAction("Maps", Icons.Default.Map, Modifier.weight(1f), onShareLocation)
+                }
+            }
+        }
+        item {
+            KavalGlassCard {
+                val completed = listOf(
+                    state.locationState.status == LocationStatus.LIVE || state.locationState.status == LocationStatus.APPROXIMATE,
+                    state.contacts.isNotEmpty(),
+                    !state.demoMode,
+                    state.audioEvidenceEnabled
+                ).count { it }
+                KavalSectionHeader("Setup completion", "$completed of 4 safety essentials ready")
+                Text("Keep this boring now so emergency mode can stay simple later.", color = KavalColors.Muted)
             }
         }
     }
@@ -202,7 +252,8 @@ fun MapScreen(
     onBack: () -> Unit,
     locationAccessDenied: Boolean,
     onRequestLocationPermission: () -> Unit,
-    onRefreshLocation: () -> Unit
+    onRefreshLocation: () -> Unit,
+    onStartGuardianMode: () -> Unit
 ) {
     val context = LocalContext.current
     val locationState = state.locationState
@@ -321,6 +372,19 @@ fun MapScreen(
                         )
                     }
                 }
+            }
+        }
+        item {
+            KavalGlassCard {
+                KavalSectionHeader("Guardian Mode", "Map supports SOS, Journey, and Guardian Mode.")
+                KavalPrimaryButton("Start Guardian Mode", onStartGuardianMode, Modifier.fillMaxWidth())
+                KavalSecondaryButton(
+                    "Saved safe places",
+                    {
+                        Toast.makeText(context, "Saved safe places UI is a placeholder for the next phase.", Toast.LENGTH_SHORT).show()
+                    },
+                    Modifier.fillMaxWidth()
+                )
             }
         }
         item {
@@ -806,19 +870,34 @@ private fun csvEscape(value: String): String = "\"${value.replace("\"", "\"\"")}
 @Composable
 fun HelplineScreen(contacts: List<TrustedContact>) {
     val context = LocalContext.current
-    val nationalHelplines = listOf(
-        Triple("112", "Unified emergency response", "Police, fire, rescue, and health services"),
-        Triple("100", "Police", "Crime, threat, theft, or immediate police assistance"),
-        Triple("101", "Fire", "Fire, gas leak, explosion, or rescue"),
-        Triple("102", "National Ambulance Service", "Ambulance and maternal or child health transport"),
-        Triple("108", "Emergency ambulance", "Medical emergency service; availability varies by state"),
-        Triple("181", "Women Helpline", "Support for women in distress"),
-        Triple("1091", "Harassment calls", "Anti-obscene or threatening calls"),
-        Triple("1098", "Child Helpline", "Children in distress or at risk"),
-        Triple("1930", "Cyber Crime", "Online financial fraud, scams, or digital threats"),
-        Triple("1070", "Disaster relief", "Natural calamities and disaster assistance"),
-        Triple("139", "Railway assistance", "Railway security and medical assistance"),
-        Triple("14416", "Tele-MANAS", "Mental health support and counselling")
+    data class HelplineItem(val number: String, val name: String, val description: String)
+    val sections = listOf(
+        "Emergency" to listOf(
+            HelplineItem("112", "Unified emergency response", "Police, fire, rescue, and medical emergency help"),
+            HelplineItem("101", "Fire", "Fire, gas leak, explosion, or rescue")
+        ),
+        "Police" to listOf(
+            HelplineItem("100", "Police", "Crime, threat, theft, or immediate police assistance"),
+            HelplineItem("1930", "Cyber Crime", "Online fraud, scams, and digital threats"),
+            HelplineItem("139", "Railway assistance", "Railway security and medical assistance")
+        ),
+        "Ambulance / Medical" to listOf(
+            HelplineItem("108", "Emergency ambulance", "Medical emergency service; availability varies by state"),
+            HelplineItem("102", "National Ambulance Service", "Ambulance and maternal or child health transport")
+        ),
+        "Women Safety" to listOf(
+            HelplineItem("181", "Women Helpline", "Support for women in distress"),
+            HelplineItem("1091", "Harassment calls", "Anti-obscene or threatening calls")
+        ),
+        "Mental Health" to listOf(
+            HelplineItem("14416", "Tele-MANAS", "Mental health support and counselling")
+        ),
+        "College / Local Security" to listOf(
+            HelplineItem("1070", "Disaster relief", "Natural calamities and local disaster assistance")
+        ),
+        "Custom Helplines" to contacts.map {
+            HelplineItem(it.phoneNumber, it.name, it.relationship)
+        }
     )
     KavalScreen {
         item { KavalSectionHeader("Helplines", "National services. Kaval opens the dialer so you stay in control.") }
@@ -835,34 +914,37 @@ fun HelplineScreen(contacts: List<TrustedContact>) {
                 )
             }
         }
-        item { KavalSectionHeader("National services") }
-        items(nationalHelplines, key = { it.first }) { helpline ->
-            KavalGlassCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    KavalStatusBadge(helpline.first, if (helpline.first == "112") KavalColors.Emergency else KavalColors.Trust)
-                    Column(Modifier.weight(1f)) {
-                        Text(helpline.second, fontWeight = FontWeight.Bold)
-                        Text(helpline.third, color = KavalColors.Muted)
+        sections.forEach { (title, items) ->
+            item { KavalSectionHeader(title) }
+            if (items.isEmpty()) {
+                item { EmptyState("No custom helplines yet. Add trusted contacts from Menu.") }
+            } else {
+                item {
+                    SectionContainer {
+                        items.forEachIndexed { index, helpline ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                KavalStatusBadge(helpline.number, if (helpline.number == "112") KavalColors.Emergency else KavalColors.Trust)
+                                Column(Modifier.weight(1f)) {
+                                    Text(helpline.name, fontWeight = FontWeight.SemiBold)
+                                    Text(helpline.description, color = KavalColors.Muted)
+                                }
+                                IconButton(onClick = {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(helpline.number)}"))
+                                    )
+                                }) {
+                                    Icon(Icons.Default.Call, contentDescription = "Dial ${helpline.number}")
+                                }
+                            }
+                            if (index < items.lastIndex) SectionDivider()
+                        }
                     }
-                    IconButton(onClick = { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${helpline.first}"))) }) {
-                        Icon(Icons.Default.Call, contentDescription = "Dial ${helpline.first}")
-                    }
-                }
-            }
-        }
-        item { KavalSectionHeader("Trusted contacts") }
-        if (contacts.isEmpty()) {
-            item { EmptyState("Add a trusted contact from Profile before you need one.") }
-        } else {
-            items(contacts, key = { it.id }) { contact ->
-                KavalGlassCard {
-                    Text(contact.name, fontWeight = FontWeight.Bold)
-                    Text(contact.relationship, color = KavalColors.Muted)
-                    KavalSecondaryButton(
-                        "Open Dialer",
-                        { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(contact.phoneNumber)}"))) },
-                        Modifier.fillMaxWidth()
-                    )
                 }
             }
         }
@@ -875,16 +957,48 @@ fun SettingsScreen(
     onDemoModeChange: (Boolean) -> Unit,
     onAudioEvidenceChange: (Boolean) -> Unit,
     onProfile: () -> Unit,
+    onContacts: () -> Unit,
+    onMedicalInfo: () -> Unit,
+    onSosSettings: () -> Unit,
+    onGuardianSettings: () -> Unit,
+    onSafetyPreferences: () -> Unit,
+    onPermissions: () -> Unit,
+    onPrivacyData: () -> Unit,
     onAppearance: () -> Unit,
-    onFakeCall: () -> Unit
+    onTestSos: () -> Unit,
+    onHistory: () -> Unit,
+    onAbout: () -> Unit
 ) {
     KavalScreen {
-        item { KavalSectionHeader("Settings", "Profile, appearance, safety preferences, demo mode, and about Kaval.") }
+        item { KavalSectionHeader("Menu", "Profile, emergency setup, privacy, theme, and safety history.") }
         item {
-            KavalGlassCard {
-                SettingRow("Profile", "Emergency notes and medical context", Icons.Default.Person, onProfile)
-                SettingRow("Appearance", "Theme, motion, text size, and live preview", Icons.Default.Palette, onAppearance)
-                SettingRow("Safety Call Mode", "Choose a real or simulated call path", Icons.Default.Phone, onFakeCall)
+            SectionContainer {
+                com.kaval.app.core.components.SettingsRow("Profile", "Emergency notes and medical context", Icons.Default.Person, onProfile)
+                SectionDivider()
+                com.kaval.app.core.components.SettingsRow("Emergency Contacts", "People contacted during SOS", Icons.Default.Person, onContacts)
+                SectionDivider()
+                com.kaval.app.core.components.SettingsRow("Medical Info", "Blood group, allergies, and doctor note", Icons.Default.Info, onMedicalInfo)
+                SectionDivider()
+                com.kaval.app.core.components.SettingsRow("SOS Settings", "Countdown, SMS fallback, local recording", Icons.Default.Warning, onSosSettings)
+                SectionDivider()
+                com.kaval.app.core.components.SettingsRow("Guardian Mode Settings", "Live tracking and guardian alerts", Icons.Default.LocationOn, onGuardianSettings)
+                SectionDivider()
+                com.kaval.app.core.components.SettingsRow("Safety Preferences", "Passive monitoring and discreet mode", Icons.Default.CheckCircle, onSafetyPreferences)
+            }
+        }
+        item {
+            SectionContainer {
+                com.kaval.app.core.components.SettingsRow("Permissions", "Location, SMS, microphone, notifications", Icons.Default.Menu, onPermissions)
+                SectionDivider()
+                com.kaval.app.core.components.SettingsRow("Privacy & Data", "Logs, recordings, export, deletion", Icons.Default.Info, onPrivacyData)
+                SectionDivider()
+                com.kaval.app.core.components.SettingsRow("Appearance & Theme", "Calm Blue, contrast, text, buttons", Icons.Default.Palette, onAppearance)
+                SectionDivider()
+                com.kaval.app.core.components.SettingsRow("Test SOS", "Verify emergency readiness safely", Icons.Default.Phone, onTestSos)
+                SectionDivider()
+                com.kaval.app.core.components.SettingsRow("Emergency History", "Incidents, SMS outcomes, recordings", Icons.Default.Warning, onHistory)
+                SectionDivider()
+                com.kaval.app.core.components.SettingsRow("About KAVAL", "Purpose, safety notes, and version", Icons.Default.Info, onAbout)
             }
         }
         item {
@@ -924,28 +1038,33 @@ fun SettingsScreen(
         }
         item {
             KavalGlassCard {
-                KavalSectionHeader("About Kaval")
-                Text("Kaval is a personal safety companion using on-device GPS, offline SMS, and trusted-contact safety tools.")
+                KavalSectionHeader("Current safety mode")
+                Text("Demo mode and local audio remain here until Phase 7 splits them into dedicated pages.", color = KavalColors.Muted)
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingRow(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-        Column(Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.Bold)
-            Text(subtitle, color = KavalColors.Muted)
+fun GenericSettingsPage(title: String, description: String, onBack: () -> Unit) {
+    Scaffold(topBar = { KavalTopBar(title, onBack) }) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(padding)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                KavalGlassCard {
+                    KavalSectionHeader(title, description)
+                    Text("This page is intentionally separated from the menu so the final controls can be added without cluttering settings.")
+                    Text("TODO: connect final controls for this page when the matching product logic is implemented.", color = KavalColors.Muted)
+                }
+            }
         }
-        TextButton(onClick = onClick) { Text("Open") }
     }
 }
 
@@ -977,10 +1096,10 @@ fun ProfileScreen(
             item {
                 KavalGlassCard {
                     KavalSectionHeader("Safety tools")
-                    SettingRow("Trusted Contacts", "People contacted during SOS", Icons.Default.Person, onContacts)
-                    SettingRow("Guardian Settings", "Choose sharing and guardian contacts", Icons.Default.LocationOn, onSettings)
-                    SettingRow("Incident Log", "Per-contact SOS message outcomes", Icons.Default.Warning, onSafetyLogs)
-                    SettingRow("Settings", "Demo mode, appearance, and permissions", Icons.Default.Menu, onSettings)
+                    com.kaval.app.core.components.SettingsRow("Trusted Contacts", "People contacted during SOS", Icons.Default.Person, onContacts)
+                    com.kaval.app.core.components.SettingsRow("Guardian Settings", "Choose sharing and guardian contacts", Icons.Default.LocationOn, onSettings)
+                    com.kaval.app.core.components.SettingsRow("Incident Log", "Per-contact SOS message outcomes", Icons.Default.Warning, onSafetyLogs)
+                    com.kaval.app.core.components.SettingsRow("Settings", "Demo mode, appearance, and permissions", Icons.Default.Menu, onSettings)
                 }
             }
             item { KavalSectionHeader("Personal information", "Used in emergency messages and your safety profile.") }
@@ -1017,12 +1136,11 @@ fun AppearanceScreen(settings: AppearanceSettings, onSave: (AppearanceSettings) 
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item { ChoiceGroup("Theme Mode", listOf("System Default", "Dark", "Light", "Emergency High Contrast"), current.themeMode) { current = current.copy(themeMode = it) } }
-            item { ChoiceGroup("Visual Style", listOf("Protective Glass", "Soft Neo", "Minimal Classic", "High Visibility"), current.visualStyle) { current = current.copy(visualStyle = it) } }
-            item { ChoiceGroup("SOS Button Style", listOf("Pulse Ring", "Raised Emergency Button + Pulse Ring", "Hold-to-Activate", "Countdown Button"), current.sosButtonStyle) { current = current.copy(sosButtonStyle = it) } }
-            item { ChoiceGroup("Color Intensity", listOf("Calm", "Balanced", "High Alert"), current.colorIntensity) { current = current.copy(colorIntensity = it) } }
-            item { ChoiceGroup("Motion Effects", listOf("Reduced Motion", "Standard Motion", "Enhanced Motion"), current.motionLevel) { current = current.copy(motionLevel = it) } }
+            item { ChoiceGroup("Theme", listOf("Use System Theme", "Calm Blue", "Deep Violet", "Rose Safety", "Forest Green", "Minimal Mono", "High Contrast"), current.visualStyle) { current = current.copy(visualStyle = it) } }
+            item { ChoiceGroup("Mode", listOf("System Default", "Light", "Dark", "Emergency High Contrast"), current.themeMode) { current = current.copy(themeMode = it) } }
+            item { ChoiceGroup("Emergency Display", listOf("Silent SOS screen", "Discreet mode", "High visibility mode"), current.motionLevel) { current = current.copy(motionLevel = it) } }
             item { ChoiceGroup("Text Size", listOf("Compact", "Standard", "Large"), current.textSize) { current = current.copy(textSize = it) } }
+            item { ChoiceGroup("Button Size", listOf("Compact", "Comfortable", "Large"), current.sosButtonStyle) { current = current.copy(sosButtonStyle = it) } }
             item {
                 KavalGlassCard {
                     KavalSectionHeader("Live Preview")
