@@ -69,7 +69,7 @@ Kaval does not treat UI success as safety success. Every safety-critical action 
 
 ---
 
-## Safety-First Design Principle
+## Safety-First Design Principles
 
 Kaval must never show fake emergency success.
 
