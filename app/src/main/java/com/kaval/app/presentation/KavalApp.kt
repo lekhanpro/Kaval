@@ -44,18 +44,25 @@ import com.kaval.app.domain.model.LocationPermissionLevel
 import com.kaval.app.presentation.navigation.KavalRoutes
 import com.kaval.app.presentation.screens.ActivityLogScreen
 import com.kaval.app.presentation.screens.AppearanceScreen
+import com.kaval.app.presentation.screens.AboutKavalScreen
 import com.kaval.app.presentation.screens.ContactsScreen
 import com.kaval.app.presentation.screens.EmergencyCountdownScreen
 import com.kaval.app.presentation.screens.EmergencyFlowScreen
 import com.kaval.app.presentation.screens.FakeCallScreen
-import com.kaval.app.presentation.screens.GenericSettingsPage
+import com.kaval.app.presentation.screens.GuardianModeSettingsScreen
 import com.kaval.app.presentation.screens.HomeScreen
 import com.kaval.app.presentation.screens.HelplineScreen
 import com.kaval.app.presentation.screens.JourneyDestinationSearchScreen
 import com.kaval.app.presentation.screens.MapScreen
+import com.kaval.app.presentation.screens.MedicalInfoScreen
 import com.kaval.app.presentation.screens.PermissionExplanationContent
+import com.kaval.app.presentation.screens.PermissionsScreen
 import com.kaval.app.presentation.screens.ProfileScreen
+import com.kaval.app.presentation.screens.PrivacyDataScreen
+import com.kaval.app.presentation.screens.SafetyPreferencesScreen
 import com.kaval.app.presentation.screens.SettingsScreen
+import com.kaval.app.presentation.screens.SosSettingsScreen
+import com.kaval.app.presentation.screens.TestSosScreen
 import com.kaval.app.service.KavalForegroundService
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -130,6 +137,14 @@ fun KavalApp(
             return
         }
         navController.navigate(KavalRoutes.JourneySearch)
+    }
+
+    fun navigateBack() {
+        if (!navController.popBackStack()) {
+            navController.navigate(KavalRoutes.Home) {
+                popUpTo(KavalRoutes.Home) { inclusive = true }
+            }
+        }
     }
 
     fun enterEmergencyMode() {
@@ -262,11 +277,13 @@ fun KavalApp(
                 composable(KavalRoutes.Map) {
                     MapScreen(
                         state = state,
-                        onBack = { navController.popBackStack() },
+                        onBack = { navigateBack() },
                         locationAccessDenied = locationPermissionDenied,
                         onRequestLocationPermission = { beginLocationPermissionFlow() },
                         onRefreshLocation = viewModel::refreshLocation,
-                        onStartGuardianMode = { viewModel.setGuardianMode(true) }
+                        onStartGuardianMode = { viewModel.setGuardianMode(true) },
+                        onDestinationSelected = viewModel::setDestination,
+                        onStartJourney = viewModel::startJourney
                     )
                 }
                 composable(KavalRoutes.Helpline) {
@@ -276,21 +293,21 @@ fun KavalApp(
                     ContactsScreen(
                         contacts = state.contacts,
                         onSave = viewModel::saveContact,
-                        onDelete = viewModel::deleteContact
+                        onDelete = viewModel::deleteContact,
+                        onBack = { navigateBack() }
                     )
                 }
                 composable(KavalRoutes.Activity) {
                     ActivityLogScreen(
                         alerts = state.alerts,
                         retentionDays = state.logRetentionDays,
-                        onRetentionChange = viewModel::setLogRetentionDays
+                        onRetentionChange = viewModel::setLogRetentionDays,
+                        onBack = { navigateBack() }
                     )
                 }
                 composable(KavalRoutes.Settings) {
                     SettingsScreen(
                         state = state,
-                        onDemoModeChange = viewModel::setDemoMode,
-                        onAudioEvidenceChange = viewModel::setAudioEvidenceEnabled,
                         onProfile = { navController.navigate(KavalRoutes.Profile) },
                         onContacts = { navController.navigate(KavalRoutes.Contacts) },
                         onMedicalInfo = { navController.navigate(KavalRoutes.MedicalInfo) },
@@ -309,56 +326,73 @@ fun KavalApp(
                     ProfileScreen(
                         profile = state.profile,
                         onSave = viewModel::saveProfile,
-                        onBack = { navController.popBackStack() },
-                        onContacts = { navController.navigate(KavalRoutes.Contacts) },
-                        onSafetyLogs = { navController.navigate(KavalRoutes.Activity) },
-                        onSettings = { navController.navigate(KavalRoutes.Settings) }
+                        onBack = { navigateBack() }
                     )
                 }
                 composable(KavalRoutes.Appearance) {
-                    AppearanceScreen(settings = state.appearance, onSave = viewModel::saveAppearance, onBack = { navController.popBackStack() })
+                    AppearanceScreen(settings = state.appearance, onSave = viewModel::saveAppearance, onBack = { navigateBack() })
                 }
                 composable(KavalRoutes.MedicalInfo) {
-                    ProfileScreen(
+                    MedicalInfoScreen(
                         profile = state.profile,
                         onSave = viewModel::saveProfile,
-                        onBack = { navController.popBackStack() },
-                        onContacts = { navController.navigate(KavalRoutes.Contacts) },
-                        onSafetyLogs = { navController.navigate(KavalRoutes.Activity) },
-                        onSettings = { navController.navigate(KavalRoutes.Settings) }
+                        onBack = { navigateBack() }
                     )
                 }
                 composable(KavalRoutes.SosSettings) {
-                    GenericSettingsPage("SOS Settings", "Demo mode, audio evidence, countdown timing, and emergency display controls live here.", onBack = { navController.popBackStack() })
+                    SosSettingsScreen(
+                        state = state,
+                        onBack = { navigateBack() },
+                        onDemoModeChange = viewModel::setDemoMode,
+                        onAudioEvidenceChange = viewModel::setAudioEvidenceEnabled
+                    )
                 }
                 composable(KavalRoutes.GuardianSettings) {
-                    GenericSettingsPage("Guardian Mode Settings", "Guardian contacts, live-link sharing, and journey visibility controls live here.", onBack = { navController.popBackStack() })
+                    GuardianModeSettingsScreen(
+                        state = state,
+                        onBack = { navigateBack() },
+                        onContacts = { navController.navigate(KavalRoutes.Contacts) },
+                        onGuardianModeChange = viewModel::setGuardianMode
+                    )
                 }
                 composable(KavalRoutes.SafetyPreferences) {
-                    GenericSettingsPage("Safety Preferences", "Passive monitoring, late-night mode, and discreet emergency behaviors live here.", onBack = { navController.popBackStack() })
+                    SafetyPreferencesScreen(
+                        state = state,
+                        onBack = { navigateBack() },
+                        onPassiveSafetyChange = viewModel::setPassiveSafety
+                    )
                 }
                 composable(KavalRoutes.Permissions) {
-                    GenericSettingsPage("Permissions", "Review location, SMS, notification, and microphone permission readiness.", onBack = { navController.popBackStack() })
+                    PermissionsScreen(state = state, onBack = { navigateBack() })
                 }
                 composable(KavalRoutes.PrivacyData) {
-                    GenericSettingsPage("Privacy & Data", "Local logs, recording access, CSV export, and deletion controls live here.", onBack = { navController.popBackStack() })
+                    PrivacyDataScreen(
+                        alerts = state.alerts,
+                        retentionDays = state.logRetentionDays,
+                        onRetentionChange = viewModel::setLogRetentionDays,
+                        onClearInactiveLogs = viewModel::clearInactiveLogs,
+                        onBack = { navigateBack() }
+                    )
                 }
                 composable(KavalRoutes.TestSos) {
-                    GenericSettingsPage("Test SOS", "A guided test flow will verify SMS, GPS, recording, and guardian-link readiness without contacting emergency services.", onBack = { navController.popBackStack() })
+                    TestSosScreen(state = state, onBack = { navigateBack() })
                 }
                 composable(KavalRoutes.About) {
-                    GenericSettingsPage("About KAVAL", "Kaval is a personal safety companion app built around SOS, live tracking, guardian updates, and offline SMS fallback.", onBack = { navController.popBackStack() })
+                    AboutKavalScreen(onBack = { navigateBack() })
                 }
                 composable(KavalRoutes.JourneySearch) {
                     JourneyDestinationSearchScreen(
-                        onBack = { navController.popBackStack() },
-                        onUseCurrentLocation = {
+                        state = state,
+                        onBack = { navigateBack() },
+                        onDestinationSelected = viewModel::setDestination,
+                        onStartJourney = {
                             viewModel.refreshLocation()
-                            navController.popBackStack()
+                            viewModel.startJourney()
+                            navigateBack()
                         }
                     )
                 }
-                composable(KavalRoutes.FakeCall) { FakeCallScreen(onBack = { navController.popBackStack() }) }
+                composable(KavalRoutes.FakeCall) { FakeCallScreen(onBack = { navigateBack() }) }
                 composable(KavalRoutes.Countdown) {
                     EmergencyCountdownScreen(
                         onCancel = { navController.popBackStack() },

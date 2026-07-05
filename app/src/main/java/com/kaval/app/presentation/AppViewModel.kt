@@ -36,7 +36,12 @@ data class KavalUiState(
     val passiveSafetyActive: Boolean = false,
     val journeyActive: Boolean = false,
     val journeyPhase: String = "Before",
-    val journeyStatus: String = "No journey active"
+    val journeyStatus: String = "No journey active",
+    val destinationName: String = "",
+    val destinationLatitude: Double? = null,
+    val destinationLongitude: Double? = null,
+    val destinationDistanceKm: Double? = null,
+    val destinationEtaMinutes: Int? = null
 )
 
 private data class SafetyModes(
@@ -44,7 +49,10 @@ private data class SafetyModes(
     val passiveSafetyActive: Boolean = false,
     val journeyActive: Boolean = false,
     val journeyPhase: String = "Before",
-    val journeyStatus: String = "No journey active"
+    val journeyStatus: String = "No journey active",
+    val destinationName: String = "",
+    val destinationLatitude: Double? = null,
+    val destinationLongitude: Double? = null
 )
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -100,7 +108,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             passiveSafetyActive = modes.passiveSafetyActive,
             journeyActive = modes.journeyActive,
             journeyPhase = modes.journeyPhase,
-            journeyStatus = modes.journeyStatus
+            journeyStatus = modes.journeyStatus,
+            destinationName = modes.destinationName,
+            destinationLatitude = modes.destinationLatitude,
+            destinationLongitude = modes.destinationLongitude,
+            destinationDistanceKm = calculateApproxDistanceKm(
+                locationState.location?.latitude,
+                locationState.location?.longitude,
+                modes.destinationLatitude,
+                modes.destinationLongitude
+            ),
+            destinationEtaMinutes = calculateApproxEtaMinutes(
+                calculateApproxDistanceKm(
+                    locationState.location?.latitude,
+                    locationState.location?.longitude,
+                    modes.destinationLatitude,
+                    modes.destinationLongitude
+                )
+            )
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), KavalUiState())
 
@@ -161,6 +186,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         repository.saveAppearance(settings)
     }
 
+    fun clearInactiveLogs() = viewModelScope.launch {
+        repository.clearInactiveLogs()
+    }
+
     fun setGuardianMode(enabled: Boolean) {
         val current = safetyModes.value
         safetyModes.value = current.copy(
@@ -188,9 +217,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         safetyModes.value = safetyModes.value.copy(
             journeyActive = true,
             journeyPhase = "During",
-            journeyStatus = "Journey active - ETA 18 min",
+            journeyStatus = safetyModes.value.destinationName.takeIf { it.isNotBlank() }
+                ?.let { "Journey active toward $it" } ?: "Journey active",
             guardianModeActive = true,
             passiveSafetyActive = true
+        )
+    }
+
+    fun setDestination(name: String, latitude: Double?, longitude: Double?) {
+        safetyModes.value = safetyModes.value.copy(
+            destinationName = name,
+            destinationLatitude = latitude,
+            destinationLongitude = longitude,
+            journeyStatus = if (name.isBlank()) "No destination selected" else "Destination selected: $name"
         )
     }
 
@@ -211,6 +250,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             guardianModeActive = false
         )
     }
+}
+
+private fun calculateApproxDistanceKm(
+    startLatitude: Double?,
+    startLongitude: Double?,
+    endLatitude: Double?,
+    endLongitude: Double?
+): Double? {
+    if (startLatitude == null || startLongitude == null || endLatitude == null || endLongitude == null) return null
+    val results = FloatArray(1)
+    android.location.Location.distanceBetween(startLatitude, startLongitude, endLatitude, endLongitude, results)
+    return results.first().toDouble() / 1000.0
+}
+
+private fun calculateApproxEtaMinutes(distanceKm: Double?): Int? {
+    if (distanceKm == null) return null
+    return kotlin.math.ceil((distanceKm / 25.0) * 60.0).toInt().coerceAtLeast(1)
 }
 
 private fun buildEmergencyMessage(profile: UserProfile): String {

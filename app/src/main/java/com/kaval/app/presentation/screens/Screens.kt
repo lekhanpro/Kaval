@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -113,6 +114,7 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 private fun KavalScreen(content: LazyListScope.() -> Unit) {
@@ -253,11 +255,16 @@ fun MapScreen(
     locationAccessDenied: Boolean,
     onRequestLocationPermission: () -> Unit,
     onRefreshLocation: () -> Unit,
-    onStartGuardianMode: () -> Unit
+    onStartGuardianMode: () -> Unit,
+    onDestinationSelected: (String, Double?, Double?) -> Unit,
+    onStartJourney: () -> Unit
 ) {
     val context = LocalContext.current
     val locationState = state.locationState
     var recenterSignal by remember { mutableIntStateOf(0) }
+    var destinationName by remember { mutableStateOf(state.destinationName) }
+    var destinationLatitude by remember { mutableStateOf(state.destinationLatitude?.toString().orEmpty()) }
+    var destinationLongitude by remember { mutableStateOf(state.destinationLongitude?.toString().orEmpty()) }
     KavalScreen {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -378,13 +385,65 @@ fun MapScreen(
             KavalGlassCard {
                 KavalSectionHeader("Guardian Mode", "Map supports SOS, Journey, and Guardian Mode.")
                 KavalPrimaryButton("Start Guardian Mode", onStartGuardianMode, Modifier.fillMaxWidth())
-                KavalSecondaryButton(
-                    "Saved safe places",
-                    {
-                        Toast.makeText(context, "Saved safe places UI is a placeholder for the next phase.", Toast.LENGTH_SHORT).show()
-                    },
-                    Modifier.fillMaxWidth()
+            }
+        }
+        item {
+            KavalGlassCard {
+                KavalSectionHeader("Destination ETA", "Search in Maps, then paste destination coordinates for an approximate route-free ETA.")
+                OutlinedTextField(
+                    value = destinationName,
+                    onValueChange = { destinationName = it },
+                    label = { Text("Destination name or address") },
+                    modifier = Modifier.fillMaxWidth()
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = destinationLatitude,
+                        onValueChange = { destinationLatitude = it },
+                        label = { Text("Latitude") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = destinationLongitude,
+                        onValueChange = { destinationLongitude = it },
+                        label = { Text("Longitude") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    KavalSecondaryButton(
+                        "Search map",
+                        {
+                            val query = Uri.encode(destinationName.ifBlank { "destination" })
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$query")))
+                        },
+                        Modifier.weight(1f)
+                    )
+                    KavalPrimaryButton(
+                        "Use destination",
+                        {
+                            onDestinationSelected(
+                                destinationName.ifBlank { "Selected destination" },
+                                destinationLatitude.toDoubleOrNull(),
+                                destinationLongitude.toDoubleOrNull()
+                            )
+                        },
+                        Modifier.weight(1f)
+                    )
+                }
+                if (state.destinationName.isNotBlank()) {
+                    Text("Destination: ${state.destinationName}", fontWeight = FontWeight.Bold)
+                    if (state.destinationDistanceKm != null && state.destinationEtaMinutes != null) {
+                        Text("Distance: ${"%.1f".format(state.destinationDistanceKm)} km")
+                        Text("ETA: about ${state.destinationEtaMinutes} min")
+                        Text("Approximate straight-line estimate. Route preview needs a routing API.", color = KavalColors.Warning)
+                        KavalPrimaryButton("Start journey", onStartJourney, Modifier.fillMaxWidth())
+                    } else {
+                        Text("Add valid latitude and longitude plus a live GPS fix to calculate ETA.", color = KavalColors.Muted)
+                    }
+                }
             }
         }
         item {
@@ -483,10 +542,15 @@ private fun formatLocationAge(timestampMillis: Long): String {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun JourneyDestinationSearchScreen(
+    state: KavalUiState,
     onBack: () -> Unit,
-    onUseCurrentLocation: () -> Unit
+    onDestinationSelected: (String, Double?, Double?) -> Unit,
+    onStartJourney: () -> Unit
 ) {
+    val context = LocalContext.current
     var query by remember { mutableStateOf("") }
+    var latitude by remember { mutableStateOf("") }
+    var longitude by remember { mutableStateOf("") }
 
     Scaffold(topBar = { KavalTopBar("Where are you going?", onBack) }) { padding ->
         LazyColumn(
@@ -502,46 +566,65 @@ fun JourneyDestinationSearchScreen(
                     value = query,
                     onValueChange = { query = it },
                     label = { Text("Search destination") },
-                    placeholder = { Text("DBIT College, Majestic, Koramangala...") },
+                    placeholder = { Text("Enter a place, address, or map search") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    KavalSecondaryButton("Current location", onUseCurrentLocation, Modifier.weight(1f))
-                    KavalSecondaryButton("Share link only", onUseCurrentLocation, Modifier.weight(1f))
+                    KavalSecondaryButton(
+                        "Open map search",
+                        {
+                            val encoded = Uri.encode(query.ifBlank { "destination" })
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encoded")))
+                        },
+                        Modifier.weight(1f)
+                    )
+                    KavalSecondaryButton(
+                        "Refresh GPS",
+                        {
+                            Toast.makeText(context, "Use the Maps screen refresh if GPS is stale.", Toast.LENGTH_SHORT).show()
+                        },
+                        Modifier.weight(1f)
+                    )
                 }
             }
             item {
                 KavalGlassCard {
-                    KavalSectionHeader("Recent destinations")
-                    listOf(
-                        "DBIT College, Kumbalagodu",
-                        "Majestic Bus Stand",
-                        "Koramangala, Bengaluru"
-                    ).forEach { destination ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(destination, fontWeight = FontWeight.Bold)
-                                Text("Saved locally when journey history is enabled", color = KavalColors.Muted)
-                            }
-                            TextButton(onClick = onUseCurrentLocation) {
-                                Text("Select")
-                            }
-                        }
+                    KavalSectionHeader("Destination coordinates", "For now, paste coordinates from Maps to calculate an approximate ETA.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(latitude, { latitude = it }, label = { Text("Latitude") }, modifier = Modifier.weight(1f), singleLine = true)
+                        OutlinedTextField(longitude, { longitude = it }, label = { Text("Longitude") }, modifier = Modifier.weight(1f), singleLine = true)
                     }
+                    KavalPrimaryButton(
+                        "Calculate ETA",
+                        {
+                            onDestinationSelected(
+                                query.ifBlank { "Selected destination" },
+                                latitude.toDoubleOrNull(),
+                                longitude.toDoubleOrNull()
+                            )
+                        },
+                        Modifier.fillMaxWidth()
+                    )
                 }
             }
             item {
                 KavalGlassCard {
-                    KavalSectionHeader("Next step")
-                    Text("Route ETA and guardian notification will appear on the confirm screen after destination search is connected.")
-                    Text("Guardian notification is optional. Location permission is the only gate for starting this flow.", color = KavalColors.Muted)
+                    KavalSectionHeader("ETA preview")
+                    Text(
+                        state.destinationName.ifBlank { "No destination selected yet." },
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (state.destinationDistanceKm != null && state.destinationEtaMinutes != null) {
+                        Text("Distance: ${"%.1f".format(state.destinationDistanceKm)} km")
+                        Text("ETA: about ${state.destinationEtaMinutes} min")
+                        Text("Approximate straight-line estimate. Guardian route ETA needs a routing API.", color = KavalColors.Warning)
+                        KavalPrimaryButton("Start journey", onStartJourney, Modifier.fillMaxWidth())
+                    } else {
+                        Text("Live GPS plus destination coordinates are required before ETA can be calculated.", color = KavalColors.Muted)
+                    }
                 }
             }
         }
@@ -549,11 +632,17 @@ fun JourneyDestinationSearchScreen(
 }
 
 @Composable
-fun ContactsScreen(contacts: List<TrustedContact>, onSave: (TrustedContact) -> Unit, onDelete: (TrustedContact) -> Unit) {
+fun ContactsScreen(
+    contacts: List<TrustedContact>,
+    onSave: (TrustedContact) -> Unit,
+    onDelete: (TrustedContact) -> Unit,
+    onBack: () -> Unit
+) {
     var editing by remember { mutableStateOf<TrustedContact?>(null) }
     var showDialog by remember { mutableStateOf(false) }
 
     Scaffold(
+        topBar = { KavalTopBar("Trusted Contacts", onBack) },
         floatingActionButton = {
             FloatingActionButton(onClick = { editing = null; showDialog = true }) {
                 Icon(Icons.Default.Add, contentDescription = "Add contact")
@@ -641,7 +730,8 @@ private fun ContactDialog(initial: TrustedContact?, onDismiss: () -> Unit, onSav
 fun ActivityLogScreen(
     alerts: List<EmergencyAlert>,
     retentionDays: Int,
-    onRetentionChange: (Int) -> Unit
+    onRetentionChange: (Int) -> Unit,
+    onBack: () -> Unit
 ) {
     val context = LocalContext.current
     var recordingPath by remember { mutableStateOf<String?>(null) }
@@ -662,7 +752,14 @@ fun ActivityLogScreen(
         }
     }
     KavalScreen {
-        item { KavalSectionHeader("Incident Log", "Per-contact SOS message outcomes and emergency details.") }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+                KavalSectionHeader("Incident Log", "Per-contact SOS message outcomes and emergency details.")
+            }
+        }
         item {
             KavalGlassCard {
                 Text(
@@ -954,8 +1051,6 @@ fun HelplineScreen(contacts: List<TrustedContact>) {
 @Composable
 fun SettingsScreen(
     state: KavalUiState,
-    onDemoModeChange: (Boolean) -> Unit,
-    onAudioEvidenceChange: (Boolean) -> Unit,
     onProfile: () -> Unit,
     onContacts: () -> Unit,
     onMedicalInfo: () -> Unit,
@@ -970,10 +1065,10 @@ fun SettingsScreen(
     onAbout: () -> Unit
 ) {
     KavalScreen {
-        item { KavalSectionHeader("Menu", "Profile, emergency setup, privacy, theme, and safety history.") }
+        item { KavalSectionHeader("Settings", "Emergency setup, privacy, theme, and safety history.") }
         item {
             SectionContainer {
-                com.kaval.app.core.components.SettingsRow("Profile", "Emergency notes and medical context", Icons.Default.Person, onProfile)
+                com.kaval.app.core.components.SettingsRow("Profile", "Name, phone, and emergency identity note", Icons.Default.Person, onProfile)
                 SectionDivider()
                 com.kaval.app.core.components.SettingsRow("Emergency Contacts", "People contacted during SOS", Icons.Default.Person, onContacts)
                 SectionDivider()
@@ -1001,70 +1096,6 @@ fun SettingsScreen(
                 com.kaval.app.core.components.SettingsRow("About KAVAL", "Purpose, safety notes, and version", Icons.Default.Info, onAbout)
             }
         }
-        item {
-            KavalGlassCard {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Demo Mode", fontWeight = FontWeight.Bold)
-                        Text(
-                            if (state.demoMode) {
-                                "Real SMS is blocked. SOS alerts are simulated only."
-                            } else {
-                                "Real SMS fallback can send to trusted contacts after permission."
-                            },
-                            color = KavalColors.Muted
-                        )
-                    }
-                    Switch(checked = state.demoMode, onCheckedChange = onDemoModeChange)
-                }
-            }
-        }
-        item {
-            KavalGlassCard {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Local SOS audio", fontWeight = FontWeight.Bold)
-                        Text(
-                            "Record visible, local-only evidence after SOS. Files are never uploaded automatically.",
-                            color = KavalColors.Muted
-                        )
-                    }
-                    Switch(
-                        checked = state.audioEvidenceEnabled,
-                        onCheckedChange = onAudioEvidenceChange
-                    )
-                }
-            }
-        }
-        item {
-            KavalGlassCard {
-                KavalSectionHeader("Current safety mode")
-                Text("Demo mode and local audio remain here until Phase 7 splits them into dedicated pages.", color = KavalColors.Muted)
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun GenericSettingsPage(title: String, description: String, onBack: () -> Unit) {
-    Scaffold(topBar = { KavalTopBar(title, onBack) }) { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .padding(padding)
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            item {
-                KavalGlassCard {
-                    KavalSectionHeader(title, description)
-                    Text("This page is intentionally separated from the menu so the final controls can be added without cluttering settings.")
-                    Text("TODO: connect final controls for this page when the matching product logic is implemented.", color = KavalColors.Muted)
-                }
-            }
-        }
     }
 }
 
@@ -1073,16 +1104,11 @@ fun GenericSettingsPage(title: String, description: String, onBack: () -> Unit) 
 fun ProfileScreen(
     profile: UserProfile,
     onSave: (UserProfile) -> Unit,
-    onBack: () -> Unit,
-    onContacts: () -> Unit,
-    onSafetyLogs: () -> Unit,
-    onSettings: () -> Unit
+    onBack: () -> Unit
 ) {
     var name by remember(profile) { mutableStateOf(profile.name) }
     var phone by remember(profile) { mutableStateOf(profile.phoneNumber) }
     var note by remember(profile) { mutableStateOf(profile.emergencyNote) }
-    var blood by remember(profile) { mutableStateOf(profile.bloodGroup.orEmpty()) }
-    var medical by remember(profile) { mutableStateOf(profile.medicalNote.orEmpty()) }
 
     Scaffold(topBar = { KavalTopBar("Profile", onBack) }) { padding ->
         LazyColumn(
@@ -1093,31 +1119,303 @@ fun ProfileScreen(
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
-                KavalGlassCard {
-                    KavalSectionHeader("Safety tools")
-                    com.kaval.app.core.components.SettingsRow("Trusted Contacts", "People contacted during SOS", Icons.Default.Person, onContacts)
-                    com.kaval.app.core.components.SettingsRow("Guardian Settings", "Choose sharing and guardian contacts", Icons.Default.LocationOn, onSettings)
-                    com.kaval.app.core.components.SettingsRow("Incident Log", "Per-contact SOS message outcomes", Icons.Default.Warning, onSafetyLogs)
-                    com.kaval.app.core.components.SettingsRow("Settings", "Demo mode, appearance, and permissions", Icons.Default.Menu, onSettings)
-                }
-            }
-            item { KavalSectionHeader("Personal information", "Used in emergency messages and your safety profile.") }
+            item { KavalSectionHeader("Personal identity", "Used in SOS messages and guardian-facing alerts.") }
             item { OutlinedTextField(name, { name = it }, label = { Text("Name") }, modifier = Modifier.fillMaxWidth()) }
             item { OutlinedTextField(phone, { phone = it }, label = { Text("Phone number") }, modifier = Modifier.fillMaxWidth()) }
-            item { OutlinedTextField(note, { note = it }, label = { Text("Emergency note") }, modifier = Modifier.fillMaxWidth(), minLines = 3) }
-            item { OutlinedTextField(blood, { blood = it }, label = { Text("Blood group optional") }, modifier = Modifier.fillMaxWidth()) }
-            item { OutlinedTextField(medical, { medical = it }, label = { Text("Medical note optional") }, modifier = Modifier.fillMaxWidth(), minLines = 2) }
+            item {
+                OutlinedTextField(
+                    note,
+                    { note = it },
+                    label = { Text("Emergency message note") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 3
+                )
+            }
             item {
                 KavalPrimaryButton(
                     text = "Save Profile",
                     onClick = {
-                        onSave(UserProfile(name, phone, note, blood.ifBlank { null }, medical.ifBlank { null }))
+                        onSave(profile.copy(name = name, phoneNumber = phone, emergencyNote = note))
                         onBack()
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MedicalInfoScreen(
+    profile: UserProfile,
+    onSave: (UserProfile) -> Unit,
+    onBack: () -> Unit
+) {
+    var blood by remember(profile) { mutableStateOf(profile.bloodGroup.orEmpty()) }
+    var allergies by remember(profile) { mutableStateOf(profile.allergies.orEmpty()) }
+    var conditions by remember(profile) { mutableStateOf(profile.medicalConditions.orEmpty()) }
+    var medication by remember(profile) { mutableStateOf(profile.currentMedication.orEmpty()) }
+    var medicalNote by remember(profile) { mutableStateOf(profile.medicalNote.orEmpty()) }
+    var doctor by remember(profile) { mutableStateOf(profile.doctorContact.orEmpty()) }
+    var diabetes by remember(profile) { mutableStateOf(profile.diabetesOrOtherCondition.orEmpty()) }
+
+    Scaffold(topBar = { KavalTopBar("Medical Info", onBack) }) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(padding)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item { KavalSectionHeader("Medical information", "Stored locally for future SOS/emergency context.") }
+            item { OutlinedTextField(blood, { blood = it }, label = { Text("Blood group") }, modifier = Modifier.fillMaxWidth()) }
+            item { OutlinedTextField(allergies, { allergies = it }, label = { Text("Allergies") }, modifier = Modifier.fillMaxWidth(), minLines = 2) }
+            item { OutlinedTextField(conditions, { conditions = it }, label = { Text("Medical conditions") }, modifier = Modifier.fillMaxWidth(), minLines = 2) }
+            item { OutlinedTextField(medication, { medication = it }, label = { Text("Current medication") }, modifier = Modifier.fillMaxWidth(), minLines = 2) }
+            item { OutlinedTextField(medicalNote, { medicalNote = it }, label = { Text("Emergency medical note") }, modifier = Modifier.fillMaxWidth(), minLines = 3) }
+            item { OutlinedTextField(doctor, { doctor = it }, label = { Text("Doctor/contact optional") }, modifier = Modifier.fillMaxWidth()) }
+            item { OutlinedTextField(diabetes, { diabetes = it }, label = { Text("Diabetes or other condition") }, modifier = Modifier.fillMaxWidth()) }
+            item {
+                KavalPrimaryButton(
+                    text = "Save Medical Info",
+                    onClick = {
+                        onSave(
+                            profile.copy(
+                                bloodGroup = blood.ifBlank { null },
+                                allergies = allergies.ifBlank { null },
+                                medicalConditions = conditions.ifBlank { null },
+                                currentMedication = medication.ifBlank { null },
+                                medicalNote = medicalNote.ifBlank { null },
+                                doctorContact = doctor.ifBlank { null },
+                                diabetesOrOtherCondition = diabetes.ifBlank { null }
+                            )
+                        )
+                        onBack()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SosSettingsScreen(
+    state: KavalUiState,
+    onBack: () -> Unit,
+    onDemoModeChange: (Boolean) -> Unit,
+    onAudioEvidenceChange: (Boolean) -> Unit
+) {
+    var countdown by remember { mutableStateOf("3 seconds") }
+    var emergencyDisplay by remember { mutableStateOf(true) }
+    Scaffold(topBar = { KavalTopBar("SOS Settings", onBack) }) { padding ->
+        SettingsList(padding) {
+            item { KavalSectionHeader("SOS Settings", "Controls that affect emergency trigger behavior.") }
+            item { ToggleCard("Demo mode", if (state.demoMode) "Real SMS is blocked." else "Real SMS can send after permission.", state.demoMode, onDemoModeChange) }
+            item { ChoiceGroup("Countdown duration", listOf("3 seconds", "5 seconds", "10 seconds"), countdown) { countdown = it } }
+            item { ToggleCard("Audio evidence", "Visible foreground recording after SOS. Local-only.", state.audioEvidenceEnabled, onAudioEvidenceChange) }
+            item { ToggleCard("Emergency display mode", "Keeps the high-contrast emergency board visible during SOS.", emergencyDisplay) { emergencyDisplay = it } }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GuardianModeSettingsScreen(
+    state: KavalUiState,
+    onBack: () -> Unit,
+    onContacts: () -> Unit,
+    onGuardianModeChange: (Boolean) -> Unit
+) {
+    var liveLinks by remember { mutableStateOf(true) }
+    var journeyVisibility by remember { mutableStateOf(true) }
+    Scaffold(topBar = { KavalTopBar("Guardian Mode Settings", onBack) }) { padding ->
+        SettingsList(padding) {
+            item { KavalSectionHeader("Guardian Mode Settings", "Local MVP controls for live tracking and journey visibility.") }
+            item { ToggleCard("Guardian mode", state.journeyStatus, state.guardianModeActive, onGuardianModeChange) }
+            item { ToggleCard("Live-link sharing", "Guardian links can be included in SOS and journey SMS.", liveLinks) { liveLinks = it } }
+            item { ToggleCard("Journey visibility", "Show journey phase and ETA where technically available.", journeyVisibility) { journeyVisibility = it } }
+            item {
+                KavalGlassCard {
+                    KavalSectionHeader("Guardian contacts", "${state.contacts.size} trusted contact(s) configured")
+                    KavalPrimaryButton("Manage contacts", onContacts, Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SafetyPreferencesScreen(
+    state: KavalUiState,
+    onBack: () -> Unit,
+    onPassiveSafetyChange: (Boolean) -> Unit
+) {
+    var lateNight by remember { mutableStateOf(false) }
+    var discreet by remember { mutableStateOf(true) }
+    Scaffold(topBar = { KavalTopBar("Safety Preferences", onBack) }) { padding ->
+        SettingsList(padding) {
+            item { KavalSectionHeader("Safety Preferences", "Local MVP behavior switches.") }
+            item { ToggleCard("Passive monitoring", state.journeyStatus, state.passiveSafetyActive, onPassiveSafetyChange) }
+            item { ToggleCard("Late-night mode", "Auto-activates passive monitoring after 9 PM in a later scheduler phase.", lateNight) { lateNight = it } }
+            item { ToggleCard("Discreet emergency behavior", "Use calmer language and less visible emergency cues when possible.", discreet) { discreet = it } }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PermissionsScreen(state: KavalUiState, onBack: () -> Unit) {
+    val context = LocalContext.current
+    fun granted(permission: String): Boolean = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+    val notificationReady = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || granted(Manifest.permission.POST_NOTIFICATIONS)
+    Scaffold(topBar = { KavalTopBar("Permissions", onBack) }) { padding ->
+        SettingsList(padding) {
+            item { KavalSectionHeader("Permission readiness", "Status reflects Android permissions on this device.") }
+            item { PermissionRow("Location", state.locationState.permissionLevel.displayLabel(), state.locationState.permissionLevel != LocationPermissionLevel.NONE) }
+            item { PermissionRow("SMS", if (granted(Manifest.permission.SEND_SMS)) "Granted" else "Not granted", granted(Manifest.permission.SEND_SMS)) }
+            item { PermissionRow("Notifications", if (notificationReady) "Granted or not required" else "Not granted", notificationReady) }
+            item { PermissionRow("Microphone", if (granted(Manifest.permission.RECORD_AUDIO)) "Granted" else "Not granted", granted(Manifest.permission.RECORD_AUDIO)) }
+            item {
+                KavalPrimaryButton(
+                    "Open app permission settings",
+                    {
+                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                    },
+                    Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PrivacyDataScreen(
+    alerts: List<EmergencyAlert>,
+    retentionDays: Int,
+    onRetentionChange: (Int) -> Unit,
+    onClearInactiveLogs: () -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    var confirmClear by remember { mutableStateOf(false) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(buildSafetyLogCsv(alerts)) }
+            }.onSuccess {
+                Toast.makeText(context, "Incident Log exported", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, "Export failed", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    Scaffold(topBar = { KavalTopBar("Privacy & Data", onBack) }) { padding ->
+        SettingsList(padding) {
+            item { KavalSectionHeader("Local logs", "${alerts.size} incident record(s) stored on this device.") }
+            item { ChoiceGroup("Auto-delete logs", listOf("28 days", "90 days"), if (retentionDays == 90) "90 days" else "28 days") { onRetentionChange(if (it == "90 days") 90 else 28) } }
+            item { KavalSecondaryButton("Export CSV", { exportLauncher.launch("kaval-incident-log.csv") }, Modifier.fillMaxWidth()) }
+            item { KavalPrimaryButton("Clear inactive local logs", { confirmClear = true }, Modifier.fillMaxWidth(), emergency = true) }
+        }
+    }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear inactive logs?") },
+            text = { Text("This removes completed incident logs and SMS status rows from this device. Active emergency records are kept.") },
+            confirmButton = {
+                TextButton(onClick = { onClearInactiveLogs(); confirmClear = false }) { Text("Clear") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TestSosScreen(state: KavalUiState, onBack: () -> Unit) {
+    Scaffold(topBar = { KavalTopBar("Test SOS", onBack) }) { padding ->
+        SettingsList(padding) {
+            item { KavalSectionHeader("Guided test checklist", "Test mode does not contact emergency services.") }
+            item { PermissionRow("SMS readiness", if (state.demoMode) "Demo mode enabled" else "Real SMS path enabled", !state.demoMode) }
+            item { PermissionRow("GPS readiness", state.locationState.status.displayLabel(), state.locationState.location != null) }
+            item { PermissionRow("Guardian link readiness", if (state.contacts.isEmpty()) "No contacts configured" else "${state.contacts.size} contact(s)", state.contacts.isNotEmpty()) }
+            item { PermissionRow("Recording readiness", if (state.audioEvidenceEnabled) "Audio evidence enabled" else "Disabled", state.audioEvidenceEnabled) }
+            item { Text("Use this checklist before a real safety test. Do not call 112 from this page.", color = KavalColors.Muted) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AboutKavalScreen(onBack: () -> Unit) {
+    Scaffold(topBar = { KavalTopBar("About KAVAL", onBack) }) { padding ->
+        SettingsList(padding) {
+            item {
+                KavalGlassCard {
+                    KavalSectionHeader("KAVAL", "Personal safety companion app")
+                    Text("Kaval helps you send SOS alerts, share live safety links, record local evidence, and guide trusted contacts during high-risk moments.")
+                    Text("Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = KavalColors.Muted)
+                }
+            }
+            item {
+                KavalGlassCard {
+                    KavalSectionHeader("Safety limitation")
+                    Text("Kaval is not a replacement for police, ambulance, fire, or emergency services. SMS, GPS, internet, and delivery receipts depend on device, carrier, permissions, and signal.")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsList(
+    padding: androidx.compose.foundation.layout.PaddingValues,
+    content: LazyListScope.() -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(padding)
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        content = content
+    )
+}
+
+@Composable
+private fun ToggleCard(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    KavalGlassCard {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.Bold)
+                Text(description, color = KavalColors.Muted)
+            }
+            Switch(checked = checked, onCheckedChange = onCheckedChange)
+        }
+    }
+}
+
+@Composable
+private fun PermissionRow(title: String, status: String, ready: Boolean) {
+    KavalGlassCard {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.Bold)
+                Text(status, color = KavalColors.Muted)
+            }
+            KavalStatusBadge(if (ready) "Ready" else "Needs attention", if (ready) KavalColors.Safe else KavalColors.Warning)
         }
     }
 }
@@ -1136,8 +1434,8 @@ fun AppearanceScreen(settings: AppearanceSettings, onSave: (AppearanceSettings) 
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item { ChoiceGroup("Theme", listOf("Use System Theme", "Calm Blue", "Deep Violet", "Rose Safety", "Forest Green", "Minimal Mono", "High Contrast"), current.visualStyle) { current = current.copy(visualStyle = it) } }
-            item { ChoiceGroup("Mode", listOf("System Default", "Light", "Dark", "Emergency High Contrast"), current.themeMode) { current = current.copy(themeMode = it) } }
+            item { ChoiceGroup("Theme", listOf("Calm Blue", "Deep Violet", "Rose Safety", "Forest Green", "Minimal Mono", "High Contrast"), current.visualStyle) { current = current.copy(visualStyle = it); onSave(current) } }
+            item { ChoiceGroup("Mode", listOf("System Default", "Light", "Dark"), current.themeMode) { current = current.copy(themeMode = it); onSave(current) } }
             item { ChoiceGroup("Emergency Display", listOf("Silent SOS screen", "Discreet mode", "High visibility mode"), current.motionLevel) { current = current.copy(motionLevel = it) } }
             item { ChoiceGroup("Text Size", listOf("Compact", "Standard", "Large"), current.textSize) { current = current.copy(textSize = it) } }
             item { ChoiceGroup("Button Size", listOf("Compact", "Comfortable", "Large"), current.sosButtonStyle) { current = current.copy(sosButtonStyle = it) } }
@@ -1152,7 +1450,7 @@ fun AppearanceScreen(settings: AppearanceSettings, onSave: (AppearanceSettings) 
             }
             item {
                 KavalPrimaryButton(
-                    text = "Save Appearance",
+                    text = "Done",
                     onClick = { onSave(current); onBack() },
                     modifier = Modifier.fillMaxWidth()
                 )
