@@ -27,15 +27,20 @@ class KavalPreferences(private val context: Context) {
             emergencyNote = it[Keys.emergencyNote]
                 ?: "I may be in danger. Please check on me immediately.",
             bloodGroup = it[Keys.bloodGroup],
-            medicalNote = it[Keys.medicalNote]
+            allergies = it[Keys.allergies],
+            medicalConditions = it[Keys.medicalConditions],
+            currentMedication = it[Keys.currentMedication],
+            medicalNote = it[Keys.medicalNote],
+            doctorContact = it[Keys.doctorContact],
+            diabetesOrOtherCondition = it[Keys.diabetesOrOtherCondition]
         )
     }
 
     val appearance: Flow<AppearanceSettings> = context.kavalDataStore.data.map {
         AppearanceSettings(
-            themeMode = it[Keys.themeMode] ?: "Dark",
-            visualStyle = it[Keys.visualStyle] ?: "Protective Glass",
-            sosButtonStyle = it[Keys.sosButtonStyle] ?: "Raised Emergency Button + Pulse Ring",
+            themeMode = it[Keys.themeMode] ?: "System Default",
+            visualStyle = it[Keys.visualStyle] ?: "Calm Blue",
+            sosButtonStyle = it[Keys.sosButtonStyle] ?: "Comfortable",
             colorIntensity = it[Keys.colorIntensity] ?: "Balanced",
             motionLevel = it[Keys.motionLevel] ?: "Standard Motion",
             textSize = it[Keys.textSize] ?: "Standard"
@@ -60,7 +65,12 @@ class KavalPreferences(private val context: Context) {
             it[Keys.phone] = profile.phoneNumber
             it[Keys.emergencyNote] = profile.emergencyNote
             it[Keys.bloodGroup] = profile.bloodGroup.orEmpty()
+            it[Keys.allergies] = profile.allergies.orEmpty()
+            it[Keys.medicalConditions] = profile.medicalConditions.orEmpty()
+            it[Keys.currentMedication] = profile.currentMedication.orEmpty()
             it[Keys.medicalNote] = profile.medicalNote.orEmpty()
+            it[Keys.doctorContact] = profile.doctorContact.orEmpty()
+            it[Keys.diabetesOrOtherCondition] = profile.diabetesOrOtherCondition.orEmpty()
         }
     }
 
@@ -83,7 +93,12 @@ class KavalPreferences(private val context: Context) {
         val phone = stringPreferencesKey("profile_phone")
         val emergencyNote = stringPreferencesKey("profile_emergency_note")
         val bloodGroup = stringPreferencesKey("profile_blood_group")
+        val allergies = stringPreferencesKey("profile_allergies")
+        val medicalConditions = stringPreferencesKey("profile_medical_conditions")
+        val currentMedication = stringPreferencesKey("profile_current_medication")
         val medicalNote = stringPreferencesKey("profile_medical_note")
+        val doctorContact = stringPreferencesKey("profile_doctor_contact")
+        val diabetesOrOtherCondition = stringPreferencesKey("profile_diabetes_or_other_condition")
         val themeMode = stringPreferencesKey("theme_mode")
         val visualStyle = stringPreferencesKey("visual_style")
         val sosButtonStyle = stringPreferencesKey("sos_button_style")

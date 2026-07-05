@@ -90,6 +90,7 @@ class KavalRepository(
     suspend fun setAudioEvidenceEnabled(enabled: Boolean) = preferences.setAudioEvidenceEnabled(enabled)
     suspend fun setLogRetentionDays(days: Int) = preferences.setLogRetentionDays(days)
     suspend fun deleteOldCompletedLogs(cutoff: Long) = incidentDao.deleteOldCompletedLogs(cutoff)
+    suspend fun clearInactiveLogs() = incidentDao.clearInactiveLogs()
     suspend fun saveProfile(profile: UserProfile) = preferences.saveProfile(profile)
     suspend fun saveAppearance(settings: AppearanceSettings) = preferences.saveAppearance(settings)
 }

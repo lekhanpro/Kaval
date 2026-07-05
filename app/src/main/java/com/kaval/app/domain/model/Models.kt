@@ -36,7 +36,12 @@ data class UserProfile(
     val phoneNumber: String = "",
     val emergencyNote: String = "I may be in danger. Please check on me immediately.",
     val bloodGroup: String? = null,
-    val medicalNote: String? = null
+    val allergies: String? = null,
+    val medicalConditions: String? = null,
+    val currentMedication: String? = null,
+    val medicalNote: String? = null,
+    val doctorContact: String? = null,
+    val diabetesOrOtherCondition: String? = null
 )
 
 data class TrustedContact(

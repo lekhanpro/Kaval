@@ -120,9 +120,21 @@ interface IncidentDao {
     @Query("DELETE FROM incident_log WHERE timestamp < :cutoff AND status != 'Active' AND audioFilePath IS NULL")
     suspend fun deleteCompletedIncidentsBefore(cutoff: Long)
 
+    @Query("DELETE FROM sms_deliveries WHERE incidentId IN (SELECT id FROM incident_log WHERE status != 'Active')")
+    suspend fun deleteSmsDeliveriesForInactiveIncidents()
+
+    @Query("DELETE FROM incident_log WHERE status != 'Active'")
+    suspend fun deleteInactiveIncidents()
+
     @Transaction
     suspend fun deleteOldCompletedLogs(cutoff: Long) {
         deleteSmsDeliveriesBefore(cutoff)
         deleteCompletedIncidentsBefore(cutoff)
+    }
+
+    @Transaction
+    suspend fun clearInactiveLogs() {
+        deleteSmsDeliveriesForInactiveIncidents()
+        deleteInactiveIncidents()
     }
 }
