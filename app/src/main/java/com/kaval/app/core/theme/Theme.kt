@@ -63,6 +63,126 @@ private val LightScheme = lightColorScheme(
     outline = KavalColors.Divider
 )
 
+private val VioletLightScheme = lightColorScheme(
+    primary = Color(0xFF4A3B7A),
+    secondary = Color(0xFF2F7D72),
+    tertiary = Color(0xFFB66A3C),
+    error = KavalColors.Emergency,
+    background = Color(0xFFF7F5FB),
+    surface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFFECE7F6),
+    onPrimary = Color.White,
+    onSecondary = Color.White,
+    onBackground = Color(0xFF211B2F),
+    onSurface = Color(0xFF211B2F),
+    outline = Color(0xFFDAD1EA)
+)
+
+private val VioletDarkScheme = darkColorScheme(
+    primary = Color(0xFFB8A8FF),
+    secondary = Color(0xFF75C7B8),
+    tertiary = Color(0xFFFFB27C),
+    error = Color(0xFFFF897D),
+    background = Color(0xFF120F1C),
+    surface = Color(0xFF1D182A),
+    surfaceVariant = Color(0xFF2C243D),
+    onPrimary = Color(0xFF1A132B),
+    onSecondary = Color(0xFF08201C),
+    onBackground = Color(0xFFF1ECFF),
+    onSurface = Color(0xFFF1ECFF),
+    outline = Color(0xFF4A3C63)
+)
+
+private val RoseLightScheme = lightColorScheme(
+    primary = Color(0xFF8F3651),
+    secondary = Color(0xFF22766F),
+    tertiary = Color(0xFF8B6A22),
+    error = KavalColors.Emergency,
+    background = Color(0xFFFCF6F7),
+    surface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFFF5E4E8),
+    onPrimary = Color.White,
+    onSecondary = Color.White,
+    onBackground = Color(0xFF2D1A20),
+    onSurface = Color(0xFF2D1A20),
+    outline = Color(0xFFE8C8D0)
+)
+
+private val RoseDarkScheme = darkColorScheme(
+    primary = Color(0xFFFFA7BE),
+    secondary = Color(0xFF77CFC5),
+    tertiary = Color(0xFFE4C367),
+    error = Color(0xFFFF8A80),
+    background = Color(0xFF1B1014),
+    surface = Color(0xFF28181E),
+    surfaceVariant = Color(0xFF3A222B),
+    onPrimary = Color(0xFF35101B),
+    onSecondary = Color(0xFF06211E),
+    onBackground = Color(0xFFFFEEF3),
+    onSurface = Color(0xFFFFEEF3),
+    outline = Color(0xFF613846)
+)
+
+private val ForestLightScheme = lightColorScheme(
+    primary = Color(0xFF1F5B45),
+    secondary = Color(0xFF235E7A),
+    tertiary = Color(0xFF94642C),
+    error = KavalColors.Emergency,
+    background = Color(0xFFF4F8F4),
+    surface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFFE1ECE4),
+    onPrimary = Color.White,
+    onSecondary = Color.White,
+    onBackground = Color(0xFF13231B),
+    onSurface = Color(0xFF13231B),
+    outline = Color(0xFFC9D9CE)
+)
+
+private val ForestDarkScheme = darkColorScheme(
+    primary = Color(0xFF8FD2AE),
+    secondary = Color(0xFF8AC7E5),
+    tertiary = Color(0xFFE9B976),
+    error = Color(0xFFFF8A80),
+    background = Color(0xFF0D1712),
+    surface = Color(0xFF15231B),
+    surfaceVariant = Color(0xFF203428),
+    onPrimary = Color(0xFF062014),
+    onSecondary = Color(0xFF071B25),
+    onBackground = Color(0xFFEAF7EE),
+    onSurface = Color(0xFFEAF7EE),
+    outline = Color(0xFF365442)
+)
+
+private val MonoLightScheme = lightColorScheme(
+    primary = Color(0xFF2D3436),
+    secondary = Color(0xFF4F5B62),
+    tertiary = Color(0xFF74624C),
+    error = Color(0xFFB3261E),
+    background = Color(0xFFF7F7F5),
+    surface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFFE8E8E3),
+    onPrimary = Color.White,
+    onSecondary = Color.White,
+    onBackground = Color(0xFF202124),
+    onSurface = Color(0xFF202124),
+    outline = Color(0xFFD4D4CE)
+)
+
+private val MonoDarkScheme = darkColorScheme(
+    primary = Color(0xFFE2E2DD),
+    secondary = Color(0xFFB9C0C4),
+    tertiary = Color(0xFFD6C0A2),
+    error = Color(0xFFFF8A80),
+    background = Color(0xFF101110),
+    surface = Color(0xFF1B1C1A),
+    surfaceVariant = Color(0xFF2B2C29),
+    onPrimary = Color(0xFF101110),
+    onSecondary = Color(0xFF101110),
+    onBackground = Color(0xFFF2F2ED),
+    onSurface = Color(0xFFF2F2ED),
+    outline = Color(0xFF494A46)
+)
+
 private val HighContrastScheme = darkColorScheme(
     primary = Color(0xFF7CC7FF),
     secondary = Color(0xFF32D583),
@@ -100,9 +220,11 @@ fun KavalTheme(
         else -> true
     }
     val scheme: ColorScheme = when {
-        settings.themeMode == "Emergency High Contrast" || settings.visualStyle == "High Contrast" -> HighContrastScheme
-        settings.themeMode == "Light" -> LightScheme
-        settings.themeMode == "Dark" -> DarkScheme
+        settings.visualStyle == "High Contrast" -> HighContrastScheme
+        settings.visualStyle == "Deep Violet" -> if (useDark) VioletDarkScheme else VioletLightScheme
+        settings.visualStyle == "Rose Safety" -> if (useDark) RoseDarkScheme else RoseLightScheme
+        settings.visualStyle == "Forest Green" -> if (useDark) ForestDarkScheme else ForestLightScheme
+        settings.visualStyle == "Minimal Mono" -> if (useDark) MonoDarkScheme else MonoLightScheme
         else -> if (useDark) DarkScheme else LightScheme
     }
     MaterialTheme(colorScheme = scheme, typography = KavalTypography, content = content)
