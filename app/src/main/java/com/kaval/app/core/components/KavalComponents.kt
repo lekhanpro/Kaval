@@ -66,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.kaval.app.core.theme.KavalColors
+import com.kaval.app.core.theme.KavalThemeTokens
 import com.kaval.app.domain.model.EmergencyAlert
 import com.kaval.app.domain.model.TrustedContact
 import java.io.File
@@ -78,14 +79,15 @@ fun KavalGlassCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val tokens = KavalThemeTokens.current
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        shape = RoundedCornerShape(tokens.radius),
+        colors = CardDefaults.cardColors(containerColor = tokens.surface),
+        border = BorderStroke(tokens.borderWidth, tokens.border.copy(alpha = if (tokens.isEmergencyContrast) 1f else 0.72f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = tokens.cardElevation)
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+        Column(Modifier.padding(tokens.cardPadding), verticalArrangement = Arrangement.spacedBy(tokens.contentSpacing), content = content)
     }
 }
 
@@ -94,13 +96,14 @@ fun SectionContainer(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val tokens = KavalThemeTokens.current
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+        shape = RoundedCornerShape(if (tokens.isMinimal) 0.dp else tokens.radius),
+        color = tokens.surface,
+        border = BorderStroke(tokens.borderWidth, tokens.border.copy(alpha = if (tokens.isEmergencyContrast) 1f else 0.7f))
     ) {
-        Column(Modifier.padding(vertical = 6.dp), content = content)
+        Column(Modifier.padding(vertical = if (tokens.isMinimal) 2.dp else 6.dp), content = content)
     }
 }
 
@@ -114,11 +117,12 @@ fun KavalSectionHeader(title: String, subtitle: String? = null) {
 
 @Composable
 fun KavalStatusBadge(text: String, color: Color, modifier: Modifier = Modifier) {
+    val tokens = KavalThemeTokens.current
     Text(
         text = text,
         modifier = modifier
-            .background(color.copy(alpha = 0.16f), RoundedCornerShape(50))
-            .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(50))
+            .background(color.copy(alpha = if (tokens.isEmergencyContrast) 0.28f else 0.16f), RoundedCornerShape(if (tokens.isMinimal) 6.dp else 50.dp))
+            .border(tokens.borderWidth, color.copy(alpha = if (tokens.isEmergencyContrast) 1f else 0.42f), RoundedCornerShape(if (tokens.isMinimal) 6.dp else 50.dp))
             .padding(horizontal = 10.dp, vertical = 5.dp),
         color = color,
         style = MaterialTheme.typography.labelMedium,
@@ -133,12 +137,16 @@ fun StatusPill(text: String, color: Color, modifier: Modifier = Modifier) {
 
 @Composable
 fun KavalPrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, emergency: Boolean = false) {
+    val tokens = KavalThemeTokens.current
     Button(
         onClick = onClick,
-        modifier = modifier.height(52.dp),
-        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.height(tokens.buttonHeight),
+        shape = RoundedCornerShape(if (tokens.isMinimal) tokens.innerRadius else tokens.radius),
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (emergency) KavalColors.Emergency else MaterialTheme.colorScheme.primary
+            containerColor = if (emergency) tokens.emergency else tokens.button,
+            contentColor = if (emergency) Color.White else tokens.buttonText,
+            disabledContainerColor = tokens.disabled,
+            disabledContentColor = tokens.textSecondary
         ),
         contentPadding = PaddingValues(horizontal = 18.dp)
     ) {
@@ -153,7 +161,14 @@ fun PrimaryActionButton(text: String, onClick: () -> Unit, modifier: Modifier = 
 
 @Composable
 fun KavalSecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    OutlinedButton(onClick = onClick, modifier = modifier.height(50.dp), shape = RoundedCornerShape(14.dp)) {
+    val tokens = KavalThemeTokens.current
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.height(tokens.buttonHeight - 2.dp),
+        shape = RoundedCornerShape(if (tokens.isMinimal) tokens.innerRadius else tokens.radius),
+        border = BorderStroke(tokens.borderWidth, tokens.border),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = tokens.primary)
+    ) {
         Text(text)
     }
 }
@@ -165,6 +180,7 @@ fun SecondaryActionButton(text: String, onClick: () -> Unit, modifier: Modifier 
 
 @Composable
 fun KavalSOSButton(onActivate: () -> Unit, modifier: Modifier = Modifier) {
+    val tokens = KavalThemeTokens.current
     val isPressed = remember { mutableStateOf(false) }
     val hasActivated = remember { mutableStateOf(false) }
     val transition = rememberInfiniteTransition(label = "sos-pulse")
@@ -199,15 +215,15 @@ fun KavalSOSButton(onActivate: () -> Unit, modifier: Modifier = Modifier) {
                 .fillMaxWidth()
                 .height(104.dp)
                 .scale(pulse)
-                .background(KavalColors.Emergency.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
+                .background(tokens.emergency.copy(alpha = if (tokens.isEmergencyContrast) 0.24f else 0.14f), RoundedCornerShape(tokens.radius + 4.dp))
         )
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(96.dp)
                 .scale(if (isPressed.value) 0.96f else 1f)
-                .background(KavalColors.Emergency, RoundedCornerShape(20.dp))
-                .border(2.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
+                .background(tokens.emergency, RoundedCornerShape(tokens.radius))
+                .border(tokens.borderWidth + 1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(tokens.radius))
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
@@ -228,11 +244,12 @@ fun KavalSOSButton(onActivate: () -> Unit, modifier: Modifier = Modifier) {
 
 @Composable
 fun GlobalSOSButton(onActivate: () -> Unit) {
+    val tokens = KavalThemeTokens.current
     FloatingActionButton(
         onClick = onActivate,
-        containerColor = KavalColors.Emergency,
+        containerColor = tokens.emergency,
         contentColor = Color.White,
-        shape = CircleShape
+        shape = if (tokens.isMinimal) RoundedCornerShape(tokens.innerRadius) else CircleShape
     ) {
         Text("SOS", fontWeight = FontWeight.Black)
     }
@@ -242,12 +259,13 @@ data class KavalNavItem(val route: String, val label: String, val icon: ImageVec
 
 @Composable
 fun KavalBottomNavBar(currentRoute: String?, items: List<KavalNavItem>, onNavigate: (String) -> Unit) {
-    NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+    val tokens = KavalThemeTokens.current
+    NavigationBar(containerColor = tokens.navigation, tonalElevation = tokens.cardElevation) {
         items.forEach { item ->
             NavigationBarItem(
                 selected = currentRoute == item.route,
                 onClick = { onNavigate(item.route) },
-                icon = { Icon(item.icon, contentDescription = item.label) },
+                icon = { Icon(item.icon, contentDescription = item.label, tint = if (currentRoute == item.route) tokens.primary else tokens.icon) },
                 label = { Text(item.label) }
             )
         }
@@ -256,6 +274,7 @@ fun KavalBottomNavBar(currentRoute: String?, items: List<KavalNavItem>, onNaviga
 
 @Composable
 fun SettingsRow(title: String, subtitle: String, icon: ImageVector, onClick: () -> Unit) {
+    val tokens = KavalThemeTokens.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -267,10 +286,10 @@ fun SettingsRow(title: String, subtitle: String, icon: ImageVector, onClick: () 
         Box(
             modifier = Modifier
                 .size(36.dp)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f), CircleShape),
+                .background(tokens.navigationSelected, RoundedCornerShape(if (tokens.isMinimal) 6.dp else 50.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Icon(icon, contentDescription = null, tint = tokens.icon)
         }
         Column(Modifier.weight(1f)) {
             Text(title, fontWeight = FontWeight.SemiBold)
@@ -300,7 +319,8 @@ fun ReadinessRow(title: String, subtitle: String, ready: Boolean, icon: ImageVec
 
 @Composable
 fun SectionDivider() {
-    Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+    val tokens = KavalThemeTokens.current
+    Divider(color = tokens.border.copy(alpha = if (tokens.isEmergencyContrast) 1f else 0.55f), thickness = tokens.borderWidth)
 }
 
 @Composable

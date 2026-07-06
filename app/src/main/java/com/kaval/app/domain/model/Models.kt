@@ -100,7 +100,7 @@ data class SmsContactStatus(
 
 data class AppearanceSettings(
     val themeMode: String = "System Default",
-    val visualStyle: String = "Calm Blue",
+    val visualStyle: String = "Calm Tone Theme",
     val sosButtonStyle: String = "Comfortable",
     val colorIntensity: String = "Balanced",
     val motionLevel: String = "Standard Motion",

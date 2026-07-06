@@ -37,9 +37,16 @@ class KavalPreferences(private val context: Context) {
     }
 
     val appearance: Flow<AppearanceSettings> = context.kavalDataStore.data.map {
+        val savedVisualStyle = when (it[Keys.visualStyle]) {
+            "Calm Blue", "Deep Violet", "Forest Green" -> "Calm Tone Theme"
+            "Rose Safety" -> "Warm Safety Theme"
+            "Minimal Mono" -> "Minimalist Theme"
+            "High Contrast" -> "High-Contrast Emergency Theme"
+            else -> it[Keys.visualStyle] ?: "Calm Tone Theme"
+        }
         AppearanceSettings(
             themeMode = it[Keys.themeMode] ?: "System Default",
-            visualStyle = it[Keys.visualStyle] ?: "Calm Blue",
+            visualStyle = savedVisualStyle,
             sosButtonStyle = it[Keys.sosButtonStyle] ?: "Comfortable",
             colorIntensity = it[Keys.colorIntensity] ?: "Balanced",
             motionLevel = it[Keys.motionLevel] ?: "Standard Motion",

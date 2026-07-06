@@ -78,6 +78,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -102,6 +103,7 @@ import com.kaval.app.core.components.SectionDivider
 import com.kaval.app.core.components.SettingsRow
 import com.kaval.app.BuildConfig
 import com.kaval.app.core.theme.KavalColors
+import com.kaval.app.core.theme.KavalThemeTokens
 import com.kaval.app.domain.model.AppearanceSettings
 import com.kaval.app.domain.model.EmergencyAlert
 import com.kaval.app.domain.model.LocationPermissionLevel
@@ -118,12 +120,21 @@ import kotlin.math.roundToInt
 
 @Composable
 private fun KavalScreen(content: LazyListScope.() -> Unit) {
+    val tokens = KavalThemeTokens.current
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        tokens.background,
+                        if (tokens.isMinimal) tokens.background else tokens.surfaceAlt.copy(alpha = 0.55f),
+                        tokens.background
+                    )
+                )
+            )
+            .padding(horizontal = if (tokens.isMinimal) 16.dp else 18.dp),
+        verticalArrangement = Arrangement.spacedBy(tokens.contentSpacing + 4.dp),
         content = {
             item { Spacer(Modifier.height(10.dp)) }
             content()
@@ -477,6 +488,7 @@ fun PermissionExplanationContent(
     }
 }
 
+@Composable
 private fun LocationStatus.statusColor(): Color {
     return when (this) {
         LocationStatus.LIVE -> KavalColors.Safe
@@ -1087,7 +1099,7 @@ fun SettingsScreen(
                 SectionDivider()
                 com.kaval.app.core.components.SettingsRow("Privacy & Data", "Logs, recordings, export, deletion", Icons.Default.Info, onPrivacyData)
                 SectionDivider()
-                com.kaval.app.core.components.SettingsRow("Appearance & Theme", "Calm Blue, contrast, text, buttons", Icons.Default.Palette, onAppearance)
+                com.kaval.app.core.components.SettingsRow("Appearance & Theme", "Five complete visual identities", Icons.Default.Palette, onAppearance)
                 SectionDivider()
                 com.kaval.app.core.components.SettingsRow("Test SOS", "Verify emergency readiness safely", Icons.Default.Phone, onTestSos)
                 SectionDivider()
@@ -1378,13 +1390,18 @@ private fun SettingsList(
     padding: androidx.compose.foundation.layout.PaddingValues,
     content: LazyListScope.() -> Unit
 ) {
+    val tokens = KavalThemeTokens.current
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(
+                Brush.verticalGradient(
+                    listOf(tokens.background, if (tokens.isMinimal) tokens.background else tokens.surfaceAlt.copy(alpha = 0.5f))
+                )
+            )
             .padding(padding)
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(if (tokens.isMinimal) 16.dp else 18.dp),
+        verticalArrangement = Arrangement.spacedBy(tokens.contentSpacing + 2.dp),
         content = content
     )
 }
@@ -1434,7 +1451,22 @@ fun AppearanceScreen(settings: AppearanceSettings, onSave: (AppearanceSettings) 
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item { ChoiceGroup("Theme", listOf("Calm Blue", "Deep Violet", "Rose Safety", "Forest Green", "Minimal Mono", "High Contrast"), current.visualStyle) { current = current.copy(visualStyle = it); onSave(current) } }
+            item {
+                ChoiceGroup(
+                    "Theme",
+                    listOf(
+                        "Calm Tone Theme",
+                        "Minimalist Theme",
+                        "Warm Safety Theme",
+                        "Dark Professional Theme",
+                        "High-Contrast Emergency Theme"
+                    ),
+                    current.visualStyle
+                ) {
+                    current = current.copy(visualStyle = it)
+                    onSave(current)
+                }
+            }
             item { ChoiceGroup("Mode", listOf("System Default", "Light", "Dark"), current.themeMode) { current = current.copy(themeMode = it); onSave(current) } }
             item { ChoiceGroup("Emergency Display", listOf("Silent SOS screen", "Discreet mode", "High visibility mode"), current.motionLevel) { current = current.copy(motionLevel = it) } }
             item { ChoiceGroup("Text Size", listOf("Compact", "Standard", "Large"), current.textSize) { current = current.copy(textSize = it) } }

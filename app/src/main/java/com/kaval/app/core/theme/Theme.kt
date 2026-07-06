@@ -3,199 +3,301 @@ package com.kaval.app.core.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaval.app.domain.model.AppearanceSettings
 
-object KavalColors {
-    val Background = Color(0xFFF4F7FA)
-    val BackgroundDark = Color(0xFF08131E)
-    val Surface = Color(0xFFFFFFFF)
-    val SurfaceDark = Color(0xFF101C28)
-    val SurfaceSoft = Color(0xFFEAF1F7)
-    val Emergency = Color(0xFFC94040)
-    val Warning = Color(0xFFC8792F)
-    val Safe = Color(0xFF147C72)
-    val Trust = Color(0xFF153A5B)
-    val TrustSoft = Color(0xFF2C5E86)
-    val Muted = Color(0xFF6B7A88)
-    val MutedDark = Color(0xFFB6C2CD)
-    val Divider = Color(0xFFDDE6EE)
-    val Text = Color(0xFF14202B)
-    val TextDark = Color(0xFFEAF2F8)
+data class KavalDesignTokens(
+    val name: String,
+    val primary: Color,
+    val secondary: Color,
+    val background: Color,
+    val surface: Color,
+    val surfaceAlt: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val border: Color,
+    val button: Color,
+    val buttonText: Color,
+    val alert: Color,
+    val emergency: Color,
+    val success: Color,
+    val warning: Color,
+    val error: Color,
+    val disabled: Color,
+    val icon: Color,
+    val navigation: Color,
+    val navigationSelected: Color,
+    val inputBackground: Color,
+    val shadow: Color,
+    val radius: Dp,
+    val innerRadius: Dp,
+    val cardPadding: Dp,
+    val contentSpacing: Dp,
+    val buttonHeight: Dp,
+    val cardElevation: Dp,
+    val borderWidth: Dp,
+    val isMinimal: Boolean = false,
+    val isEmergencyContrast: Boolean = false
+)
+
+val LocalKavalTokens = staticCompositionLocalOf { CalmToneTokens }
+
+object KavalThemeTokens {
+    val current: KavalDesignTokens
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalKavalTokens.current
 }
 
-private val DarkScheme = darkColorScheme(
-    primary = KavalColors.Trust,
-    secondary = KavalColors.Safe,
-    tertiary = KavalColors.Warning,
-    error = KavalColors.Emergency,
-    background = KavalColors.BackgroundDark,
-    surface = KavalColors.SurfaceDark,
-    surfaceVariant = Color(0xFF152838),
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onTertiary = Color(0xFF111827),
-    onBackground = KavalColors.TextDark,
-    onSurface = KavalColors.TextDark,
-    outline = Color(0xFF314A5F)
-)
+object KavalColors {
+    val Background: Color
+        @Composable @ReadOnlyComposable get() = KavalThemeTokens.current.background
+    val BackgroundDark: Color
+        @Composable @ReadOnlyComposable get() = KavalThemeTokens.current.background
+    val Surface: Color
+        @Composable @ReadOnlyComposable get() = KavalThemeTokens.current.surface
+    val SurfaceDark: Color
+        @Composable @ReadOnlyComposable get() = KavalThemeTokens.current.surface
+    val SurfaceSoft: Color
+        @Composable @ReadOnlyComposable get() = KavalThemeTokens.current.surfaceAlt
+    val Emergency: Color
+        @Composable @ReadOnlyComposable get() = KavalThemeTokens.current.emergency
+    val Warning: Color
+        @Composable @ReadOnlyComposable get() = KavalThemeTokens.current.warning
+    val Safe: Color
+        @Composable @ReadOnlyComposable get() = KavalThemeTokens.current.success
+    val Trust: Color
+        @Composable @ReadOnlyComposable get() = KavalThemeTokens.current.primary
+    val TrustSoft: Color
+        @Composable @ReadOnlyComposable get() = KavalThemeTokens.current.secondary
+    val Muted: Color
+        @Composable @ReadOnlyComposable get() = KavalThemeTokens.current.textSecondary
+    val MutedDark: Color
+        @Composable @ReadOnlyComposable get() = KavalThemeTokens.current.textSecondary
+    val Divider: Color
+        @Composable @ReadOnlyComposable get() = KavalThemeTokens.current.border
+    val Text: Color
+        @Composable @ReadOnlyComposable get() = KavalThemeTokens.current.textPrimary
+    val TextDark: Color
+        @Composable @ReadOnlyComposable get() = KavalThemeTokens.current.textPrimary
+}
 
-private val LightScheme = lightColorScheme(
-    primary = KavalColors.Trust,
-    secondary = KavalColors.Safe,
-    tertiary = KavalColors.Warning,
-    error = KavalColors.Emergency,
-    background = KavalColors.Background,
-    surface = KavalColors.Surface,
-    surfaceVariant = KavalColors.SurfaceSoft,
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onTertiary = Color(0xFF212121),
-    onBackground = KavalColors.Text,
-    onSurface = KavalColors.Text,
-    outline = KavalColors.Divider
-)
-
-private val VioletLightScheme = lightColorScheme(
-    primary = Color(0xFF4A3B7A),
-    secondary = Color(0xFF2F7D72),
-    tertiary = Color(0xFFB66A3C),
-    error = KavalColors.Emergency,
-    background = Color(0xFFF7F5FB),
+private val CalmToneTokens = KavalDesignTokens(
+    name = "Calm Tone Theme",
+    primary = Color(0xFF466D73),
+    secondary = Color(0xFF6E8F82),
+    background = Color(0xFFF3F7F4),
     surface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFFECE7F6),
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onBackground = Color(0xFF211B2F),
-    onSurface = Color(0xFF211B2F),
-    outline = Color(0xFFDAD1EA)
+    surfaceAlt = Color(0xFFE7F0EA),
+    textPrimary = Color(0xFF20322E),
+    textSecondary = Color(0xFF5F746D),
+    border = Color(0xFFCFE0D7),
+    button = Color(0xFF466D73),
+    buttonText = Color.White,
+    alert = Color(0xFFFFF2D8),
+    emergency = Color(0xFFC44949),
+    success = Color(0xFF287461),
+    warning = Color(0xFF9C641F),
+    error = Color(0xFFC44949),
+    disabled = Color(0xFFAAB9B2),
+    icon = Color(0xFF466D73),
+    navigation = Color(0xFFFFFFFF),
+    navigationSelected = Color(0xFFE0ECE7),
+    inputBackground = Color(0xFFFFFFFF),
+    shadow = Color(0xFF6E8F82),
+    radius = 22.dp,
+    innerRadius = 18.dp,
+    cardPadding = 18.dp,
+    contentSpacing = 12.dp,
+    buttonHeight = 54.dp,
+    cardElevation = 2.dp,
+    borderWidth = 1.dp
 )
 
-private val VioletDarkScheme = darkColorScheme(
-    primary = Color(0xFFB8A8FF),
-    secondary = Color(0xFF75C7B8),
-    tertiary = Color(0xFFFFB27C),
-    error = Color(0xFFFF897D),
-    background = Color(0xFF120F1C),
-    surface = Color(0xFF1D182A),
-    surfaceVariant = Color(0xFF2C243D),
-    onPrimary = Color(0xFF1A132B),
-    onSecondary = Color(0xFF08201C),
-    onBackground = Color(0xFFF1ECFF),
-    onSurface = Color(0xFFF1ECFF),
-    outline = Color(0xFF4A3C63)
-)
-
-private val RoseLightScheme = lightColorScheme(
-    primary = Color(0xFF8F3651),
-    secondary = Color(0xFF22766F),
-    tertiary = Color(0xFF8B6A22),
-    error = KavalColors.Emergency,
-    background = Color(0xFFFCF6F7),
+private val MinimalistTokens = KavalDesignTokens(
+    name = "Minimalist Theme",
+    primary = Color(0xFF202124),
+    secondary = Color(0xFF5A6470),
+    background = Color(0xFFFAFAF8),
     surface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFFF5E4E8),
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onBackground = Color(0xFF2D1A20),
-    onSurface = Color(0xFF2D1A20),
-    outline = Color(0xFFE8C8D0)
+    surfaceAlt = Color(0xFFF0F0EC),
+    textPrimary = Color(0xFF171717),
+    textSecondary = Color(0xFF626262),
+    border = Color(0xFFD8D8D2),
+    button = Color(0xFF202124),
+    buttonText = Color.White,
+    alert = Color(0xFFFFF4D6),
+    emergency = Color(0xFFB42318),
+    success = Color(0xFF247057),
+    warning = Color(0xFF986A22),
+    error = Color(0xFFB42318),
+    disabled = Color(0xFFB9B9B3),
+    icon = Color(0xFF343434),
+    navigation = Color(0xFFFFFFFF),
+    navigationSelected = Color(0xFFECECE7),
+    inputBackground = Color(0xFFFFFFFF),
+    shadow = Color(0xFF111111),
+    radius = 8.dp,
+    innerRadius = 6.dp,
+    cardPadding = 16.dp,
+    contentSpacing = 10.dp,
+    buttonHeight = 50.dp,
+    cardElevation = 0.dp,
+    borderWidth = 1.dp,
+    isMinimal = true
 )
 
-private val RoseDarkScheme = darkColorScheme(
-    primary = Color(0xFFFFA7BE),
-    secondary = Color(0xFF77CFC5),
-    tertiary = Color(0xFFE4C367),
-    error = Color(0xFFFF8A80),
-    background = Color(0xFF1B1014),
-    surface = Color(0xFF28181E),
-    surfaceVariant = Color(0xFF3A222B),
-    onPrimary = Color(0xFF35101B),
-    onSecondary = Color(0xFF06211E),
-    onBackground = Color(0xFFFFEEF3),
-    onSurface = Color(0xFFFFEEF3),
-    outline = Color(0xFF613846)
+private val WarmSafetyTokens = KavalDesignTokens(
+    name = "Warm Safety Theme",
+    primary = Color(0xFF79513D),
+    secondary = Color(0xFF7A6E48),
+    background = Color(0xFFFFF8EF),
+    surface = Color(0xFFFFFCF7),
+    surfaceAlt = Color(0xFFF7E8D4),
+    textPrimary = Color(0xFF35251D),
+    textSecondary = Color(0xFF795F4E),
+    border = Color(0xFFE8CFB3),
+    button = Color(0xFF79513D),
+    buttonText = Color.White,
+    alert = Color(0xFFFFE8C2),
+    emergency = Color(0xFFC73535),
+    success = Color(0xFF43735A),
+    warning = Color(0xFFAD681D),
+    error = Color(0xFFC73535),
+    disabled = Color(0xFFC9B7A7),
+    icon = Color(0xFF79513D),
+    navigation = Color(0xFFFFFCF7),
+    navigationSelected = Color(0xFFF1DEC9),
+    inputBackground = Color(0xFFFFFBF5),
+    shadow = Color(0xFF9A6A4D),
+    radius = 18.dp,
+    innerRadius = 14.dp,
+    cardPadding = 18.dp,
+    contentSpacing = 12.dp,
+    buttonHeight = 54.dp,
+    cardElevation = 3.dp,
+    borderWidth = 1.dp
 )
 
-private val ForestLightScheme = lightColorScheme(
-    primary = Color(0xFF1F5B45),
-    secondary = Color(0xFF235E7A),
-    tertiary = Color(0xFF94642C),
-    error = KavalColors.Emergency,
-    background = Color(0xFFF4F8F4),
-    surface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFFE1ECE4),
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onBackground = Color(0xFF13231B),
-    onSurface = Color(0xFF13231B),
-    outline = Color(0xFFC9D9CE)
+private val DarkProfessionalTokens = KavalDesignTokens(
+    name = "Dark Professional Theme",
+    primary = Color(0xFF83B7D8),
+    secondary = Color(0xFF78C4A8),
+    background = Color(0xFF071017),
+    surface = Color(0xFF101B24),
+    surfaceAlt = Color(0xFF182733),
+    textPrimary = Color(0xFFEAF3F7),
+    textSecondary = Color(0xFFACC0CA),
+    border = Color(0xFF2D4656),
+    button = Color(0xFF83B7D8),
+    buttonText = Color(0xFF071017),
+    alert = Color(0xFF2A2213),
+    emergency = Color(0xFFFF5A5F),
+    success = Color(0xFF55D19F),
+    warning = Color(0xFFFFC15A),
+    error = Color(0xFFFF5A5F),
+    disabled = Color(0xFF61727B),
+    icon = Color(0xFFB9D7E8),
+    navigation = Color(0xFF0C1720),
+    navigationSelected = Color(0xFF1B3140),
+    inputBackground = Color(0xFF101B24),
+    shadow = Color.Black,
+    radius = 16.dp,
+    innerRadius = 12.dp,
+    cardPadding = 18.dp,
+    contentSpacing = 12.dp,
+    buttonHeight = 54.dp,
+    cardElevation = 5.dp,
+    borderWidth = 1.dp
 )
 
-private val ForestDarkScheme = darkColorScheme(
-    primary = Color(0xFF8FD2AE),
-    secondary = Color(0xFF8AC7E5),
-    tertiary = Color(0xFFE9B976),
-    error = Color(0xFFFF8A80),
-    background = Color(0xFF0D1712),
-    surface = Color(0xFF15231B),
-    surfaceVariant = Color(0xFF203428),
-    onPrimary = Color(0xFF062014),
-    onSecondary = Color(0xFF071B25),
-    onBackground = Color(0xFFEAF7EE),
-    onSurface = Color(0xFFEAF7EE),
-    outline = Color(0xFF365442)
-)
-
-private val MonoLightScheme = lightColorScheme(
-    primary = Color(0xFF2D3436),
-    secondary = Color(0xFF4F5B62),
-    tertiary = Color(0xFF74624C),
-    error = Color(0xFFB3261E),
-    background = Color(0xFFF7F7F5),
-    surface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFFE8E8E3),
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onBackground = Color(0xFF202124),
-    onSurface = Color(0xFF202124),
-    outline = Color(0xFFD4D4CE)
-)
-
-private val MonoDarkScheme = darkColorScheme(
-    primary = Color(0xFFE2E2DD),
-    secondary = Color(0xFFB9C0C4),
-    tertiary = Color(0xFFD6C0A2),
-    error = Color(0xFFFF8A80),
-    background = Color(0xFF101110),
-    surface = Color(0xFF1B1C1A),
-    surfaceVariant = Color(0xFF2B2C29),
-    onPrimary = Color(0xFF101110),
-    onSecondary = Color(0xFF101110),
-    onBackground = Color(0xFFF2F2ED),
-    onSurface = Color(0xFFF2F2ED),
-    outline = Color(0xFF494A46)
-)
-
-private val HighContrastScheme = darkColorScheme(
-    primary = Color(0xFF7CC7FF),
-    secondary = Color(0xFF32D583),
-    tertiary = Color(0xFFFFC24A),
-    error = Color(0xFFFF453A),
+private val HighContrastEmergencyTokens = KavalDesignTokens(
+    name = "High-Contrast Emergency Theme",
+    primary = Color(0xFFFFFF00),
+    secondary = Color(0xFF00E5FF),
     background = Color.Black,
     surface = Color(0xFF101010),
-    onPrimary = Color.Black,
-    onSecondary = Color.Black,
-    onTertiary = Color.Black,
-    onBackground = Color.White,
-    onSurface = Color.White
+    surfaceAlt = Color(0xFF1C1C1C),
+    textPrimary = Color.White,
+    textSecondary = Color(0xFFE6E6E6),
+    border = Color.White,
+    button = Color(0xFFFFFF00),
+    buttonText = Color.Black,
+    alert = Color(0xFF332500),
+    emergency = Color(0xFFFF2D2D),
+    success = Color(0xFF00FF85),
+    warning = Color(0xFFFFFF00),
+    error = Color(0xFFFF2D2D),
+    disabled = Color(0xFF7C7C7C),
+    icon = Color.White,
+    navigation = Color.Black,
+    navigationSelected = Color(0xFF2E2E00),
+    inputBackground = Color.Black,
+    shadow = Color.Black,
+    radius = 4.dp,
+    innerRadius = 2.dp,
+    cardPadding = 18.dp,
+    contentSpacing = 12.dp,
+    buttonHeight = 58.dp,
+    cardElevation = 0.dp,
+    borderWidth = 2.dp,
+    isEmergencyContrast = true
 )
+
+private fun KavalDesignTokens.toColorScheme(isDark: Boolean): ColorScheme {
+    return if (isDark || this == DarkProfessionalTokens || this == HighContrastEmergencyTokens) {
+        darkColorScheme(
+            primary = button,
+            secondary = secondary,
+            tertiary = warning,
+            error = error,
+            background = background,
+            surface = surface,
+            surfaceVariant = surfaceAlt,
+            onPrimary = buttonText,
+            onSecondary = if (this == HighContrastEmergencyTokens) Color.Black else background,
+            onTertiary = if (warning == Color(0xFFFFFF00)) Color.Black else textPrimary,
+            onError = Color.White,
+            onBackground = textPrimary,
+            onSurface = textPrimary,
+            onSurfaceVariant = textPrimary,
+            outline = border,
+            outlineVariant = border.copy(alpha = if (isEmergencyContrast) 1f else 0.55f)
+        )
+    } else {
+        lightColorScheme(
+            primary = button,
+            secondary = secondary,
+            tertiary = warning,
+            error = error,
+            background = background,
+            surface = surface,
+            surfaceVariant = surfaceAlt,
+            onPrimary = buttonText,
+            onSecondary = Color.White,
+            onTertiary = textPrimary,
+            onError = Color.White,
+            onBackground = textPrimary,
+            onSurface = textPrimary,
+            onSurfaceVariant = textPrimary,
+            outline = border,
+            outlineVariant = border.copy(alpha = 0.6f)
+        )
+    }
+}
 
 private val KavalTypography = Typography(
     displaySmall = TextStyle(fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold),
@@ -209,23 +311,45 @@ private val KavalTypography = Typography(
     labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
 )
 
+private fun themeTokensFor(style: String, mode: String, systemDark: Boolean): KavalDesignTokens {
+    val normalizedStyle = when (style) {
+        "Calm Blue", "Deep Violet", "Forest Green" -> "Calm Tone Theme"
+        "Rose Safety" -> "Warm Safety Theme"
+        "Minimal Mono" -> "Minimalist Theme"
+        "High Contrast" -> "High-Contrast Emergency Theme"
+        else -> style
+    }
+    if (normalizedStyle == "High-Contrast Emergency Theme") return HighContrastEmergencyTokens
+    if (mode == "Dark") return DarkProfessionalTokens
+    return when (normalizedStyle) {
+        "Minimalist Theme" -> MinimalistTokens
+        "Warm Safety Theme" -> WarmSafetyTokens
+        "Dark Professional Theme" -> DarkProfessionalTokens
+        "High-Contrast Emergency Theme" -> HighContrastEmergencyTokens
+        else -> if (mode == "System Default" && systemDark) DarkProfessionalTokens else CalmToneTokens
+    }
+}
+
 @Composable
 fun KavalTheme(
     settings: AppearanceSettings = AppearanceSettings(),
     content: @Composable () -> Unit
 ) {
-    val useDark = when (settings.themeMode) {
-        "Light" -> false
-        "System Default" -> isSystemInDarkTheme()
-        else -> true
+    val systemDark = isSystemInDarkTheme()
+    val tokens = themeTokensFor(settings.visualStyle, settings.themeMode, systemDark)
+    val shapes = Shapes(
+        extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(tokens.innerRadius / 2),
+        small = androidx.compose.foundation.shape.RoundedCornerShape(tokens.innerRadius),
+        medium = androidx.compose.foundation.shape.RoundedCornerShape(tokens.radius),
+        large = androidx.compose.foundation.shape.RoundedCornerShape(tokens.radius + 4.dp),
+        extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(tokens.radius + 8.dp)
+    )
+    CompositionLocalProvider(LocalKavalTokens provides tokens) {
+        MaterialTheme(
+            colorScheme = tokens.toColorScheme(tokens == DarkProfessionalTokens || tokens == HighContrastEmergencyTokens),
+            typography = KavalTypography,
+            shapes = shapes,
+            content = content
+        )
     }
-    val scheme: ColorScheme = when {
-        settings.visualStyle == "High Contrast" -> HighContrastScheme
-        settings.visualStyle == "Deep Violet" -> if (useDark) VioletDarkScheme else VioletLightScheme
-        settings.visualStyle == "Rose Safety" -> if (useDark) RoseDarkScheme else RoseLightScheme
-        settings.visualStyle == "Forest Green" -> if (useDark) ForestDarkScheme else ForestLightScheme
-        settings.visualStyle == "Minimal Mono" -> if (useDark) MonoDarkScheme else MonoLightScheme
-        else -> if (useDark) DarkScheme else LightScheme
-    }
-    MaterialTheme(colorScheme = scheme, typography = KavalTypography, content = content)
 }
