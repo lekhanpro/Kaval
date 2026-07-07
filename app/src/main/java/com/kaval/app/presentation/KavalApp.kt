@@ -283,7 +283,8 @@ fun KavalApp(
                         onRefreshLocation = viewModel::refreshLocation,
                         onStartGuardianMode = { viewModel.setGuardianMode(true) },
                         onDestinationSelected = viewModel::setDestination,
-                        onStartJourney = viewModel::startJourney
+                        onStartJourney = viewModel::startJourney,
+                        onRefreshRouteEta = viewModel::refreshRouteEta
                     )
                 }
                 composable(KavalRoutes.Helpline) {
@@ -385,6 +386,7 @@ fun KavalApp(
                         state = state,
                         onBack = { navigateBack() },
                         onDestinationSelected = viewModel::setDestination,
+                        onRefreshRouteEta = viewModel::refreshRouteEta,
                         onStartJourney = {
                             viewModel.refreshLocation()
                             viewModel.startJourney()

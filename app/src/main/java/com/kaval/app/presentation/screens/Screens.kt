@@ -268,7 +268,8 @@ fun MapScreen(
     onRefreshLocation: () -> Unit,
     onStartGuardianMode: () -> Unit,
     onDestinationSelected: (String, Double?, Double?) -> Unit,
-    onStartJourney: () -> Unit
+    onStartJourney: () -> Unit,
+    onRefreshRouteEta: () -> Unit
 ) {
     val context = LocalContext.current
     val locationState = state.locationState
@@ -449,7 +450,20 @@ fun MapScreen(
                     if (state.destinationDistanceKm != null && state.destinationEtaMinutes != null) {
                         Text("Distance: ${"%.1f".format(state.destinationDistanceKm)} km")
                         Text("ETA: about ${state.destinationEtaMinutes} min")
-                        Text("Approximate straight-line estimate. Route preview needs a routing API.", color = KavalColors.Warning)
+                        Text(
+                            if (state.destinationEtaApproximate) {
+                                "Approximate straight-line fallback"
+                            } else {
+                                "Route ETA from ${state.destinationEtaSource}"
+                            },
+                            color = if (state.destinationEtaApproximate) KavalColors.Warning else KavalColors.Safe
+                        )
+                        state.destinationEtaError?.let { Text("Route issue: $it", color = KavalColors.Warning) }
+                        KavalSecondaryButton(
+                            if (state.destinationEtaLoading) "Calculating route..." else "Refresh route ETA",
+                            onRefreshRouteEta,
+                            Modifier.fillMaxWidth()
+                        )
                         KavalPrimaryButton("Start journey", onStartJourney, Modifier.fillMaxWidth())
                     } else {
                         Text("Add valid latitude and longitude plus a live GPS fix to calculate ETA.", color = KavalColors.Muted)
@@ -557,6 +571,7 @@ fun JourneyDestinationSearchScreen(
     state: KavalUiState,
     onBack: () -> Unit,
     onDestinationSelected: (String, Double?, Double?) -> Unit,
+    onRefreshRouteEta: () -> Unit,
     onStartJourney: () -> Unit
 ) {
     val context = LocalContext.current
@@ -632,7 +647,20 @@ fun JourneyDestinationSearchScreen(
                     if (state.destinationDistanceKm != null && state.destinationEtaMinutes != null) {
                         Text("Distance: ${"%.1f".format(state.destinationDistanceKm)} km")
                         Text("ETA: about ${state.destinationEtaMinutes} min")
-                        Text("Approximate straight-line estimate. Guardian route ETA needs a routing API.", color = KavalColors.Warning)
+                        Text(
+                            if (state.destinationEtaApproximate) {
+                                "Approximate straight-line fallback"
+                            } else {
+                                "Route ETA from ${state.destinationEtaSource}"
+                            },
+                            color = if (state.destinationEtaApproximate) KavalColors.Warning else KavalColors.Safe
+                        )
+                        state.destinationEtaError?.let { Text("Route issue: $it", color = KavalColors.Warning) }
+                        KavalSecondaryButton(
+                            if (state.destinationEtaLoading) "Calculating route..." else "Refresh route ETA",
+                            onRefreshRouteEta,
+                            Modifier.fillMaxWidth()
+                        )
                         KavalPrimaryButton("Start journey", onStartJourney, Modifier.fillMaxWidth())
                     } else {
                         Text("Live GPS plus destination coordinates are required before ETA can be calculated.", color = KavalColors.Muted)

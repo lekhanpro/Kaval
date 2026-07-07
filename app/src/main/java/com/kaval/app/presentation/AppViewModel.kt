@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.kaval.app.KavalApplication
 import com.kaval.app.data.remote.TrackingUploadState
 import com.kaval.app.data.remote.TrackingUploadStatus
+import com.kaval.app.data.remote.RouteEtaClient
 import com.kaval.app.domain.model.AppearanceSettings
 import com.kaval.app.domain.model.EmergencyAlert
 import com.kaval.app.domain.model.KavalLocationState
@@ -41,7 +42,11 @@ data class KavalUiState(
     val destinationLatitude: Double? = null,
     val destinationLongitude: Double? = null,
     val destinationDistanceKm: Double? = null,
-    val destinationEtaMinutes: Int? = null
+    val destinationEtaMinutes: Int? = null,
+    val destinationEtaSource: String = "No route selected",
+    val destinationEtaLoading: Boolean = false,
+    val destinationEtaError: String? = null,
+    val destinationEtaApproximate: Boolean = true
 )
 
 private data class SafetyModes(
@@ -55,11 +60,22 @@ private data class SafetyModes(
     val destinationLongitude: Double? = null
 )
 
+private data class RouteEtaUiState(
+    val distanceKm: Double? = null,
+    val etaMinutes: Int? = null,
+    val source: String = "No route selected",
+    val loading: Boolean = false,
+    val error: String? = null,
+    val approximate: Boolean = true
+)
+
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val kavalApplication = application as KavalApplication
     private val repository = kavalApplication.repository
     private val locationTracker = kavalApplication.locationTracker
+    private val routeEtaClient = RouteEtaClient()
     private val safetyModes = MutableStateFlow(SafetyModes())
+    private val routeEta = MutableStateFlow(RouteEtaUiState())
 
     private val appearanceRetentionAndAudio = combine(
         repository.appearance,
@@ -99,8 +115,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         persistedState,
         safetyModes,
         locationTracker.state,
-        TrackingUploadStatus.state
-    ) { state, modes, locationState, trackingUploadState ->
+        TrackingUploadStatus.state,
+        routeEta
+    ) { state, modes, locationState, trackingUploadState, route ->
+        val approximateDistance = calculateApproxDistanceKm(
+            locationState.location?.latitude,
+            locationState.location?.longitude,
+            modes.destinationLatitude,
+            modes.destinationLongitude
+        )
+        val approximateEta = calculateApproxEtaMinutes(approximateDistance)
         state.copy(
             locationState = locationState,
             trackingUploadState = trackingUploadState,
@@ -112,20 +136,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             destinationName = modes.destinationName,
             destinationLatitude = modes.destinationLatitude,
             destinationLongitude = modes.destinationLongitude,
-            destinationDistanceKm = calculateApproxDistanceKm(
-                locationState.location?.latitude,
-                locationState.location?.longitude,
-                modes.destinationLatitude,
-                modes.destinationLongitude
-            ),
-            destinationEtaMinutes = calculateApproxEtaMinutes(
-                calculateApproxDistanceKm(
-                    locationState.location?.latitude,
-                    locationState.location?.longitude,
-                    modes.destinationLatitude,
-                    modes.destinationLongitude
-                )
-            )
+            destinationDistanceKm = route.distanceKm ?: approximateDistance,
+            destinationEtaMinutes = route.etaMinutes ?: approximateEta,
+            destinationEtaSource = route.source.takeIf { route.distanceKm != null }
+                ?: if (approximateDistance != null) "Approximate straight-line fallback" else "No route selected",
+            destinationEtaLoading = route.loading,
+            destinationEtaError = route.error,
+            destinationEtaApproximate = route.distanceKm == null || route.approximate
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), KavalUiState())
 
@@ -231,6 +248,42 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             destinationLongitude = longitude,
             journeyStatus = if (name.isBlank()) "No destination selected" else "Destination selected: $name"
         )
+        refreshRouteEta()
+    }
+
+    fun refreshRouteEta() = viewModelScope.launch {
+        val state = uiState.value
+        val location = state.locationState.location
+        val endLatitude = state.destinationLatitude
+        val endLongitude = state.destinationLongitude
+        if (location == null || endLatitude == null || endLongitude == null) {
+            routeEta.value = RouteEtaUiState(
+                source = "Approximate straight-line fallback",
+                error = "Live GPS and destination coordinates are required for route ETA."
+            )
+            return@launch
+        }
+
+        routeEta.value = routeEta.value.copy(loading = true, error = null)
+        routeEtaClient.fetchEta(
+            startLatitude = location.latitude,
+            startLongitude = location.longitude,
+            endLatitude = endLatitude,
+            endLongitude = endLongitude
+        ).onSuccess { result ->
+            routeEta.value = RouteEtaUiState(
+                distanceKm = result.distanceKm,
+                etaMinutes = result.etaMinutes,
+                source = result.source,
+                approximate = result.approximate
+            )
+        }.onFailure { error ->
+            routeEta.value = RouteEtaUiState(
+                source = "Approximate straight-line fallback",
+                error = error.message ?: "Route ETA unavailable",
+                approximate = true
+            )
+        }
     }
 
     fun markBoarded() {
