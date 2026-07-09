@@ -1,4 +1,5 @@
 type RouteEtaRequest = {
+  destinationName?: string
   startLat?: number
   startLng?: number
   endLat?: number
@@ -22,8 +23,14 @@ Deno.serve(async (req) => {
   }
 
   const apiKey = Deno.env.get("OPENROUTESERVICE_API_KEY")
+  const supabaseUrl = Deno.env.get("SUPABASE_URL")
+  const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY")
+  const authorization = req.headers.get("Authorization") ?? ""
   if (!apiKey) {
     return json({ error: "Routing service is not configured" }, 503)
+  }
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return json({ error: "Supabase function environment is not configured" }, 503)
   }
 
   let body: RouteEtaRequest
@@ -39,47 +46,94 @@ Deno.serve(async (req) => {
   }
 
   const mode = body.mode === "foot-walking" ? "foot-walking" : "driving-car"
-  const orsResponse = await fetch(`https://api.openrouteservice.org/v2/directions/${mode}`, {
-    method: "POST",
-    headers: {
-      "Authorization": apiKey,
-      "Content-Type": "application/json",
-      "Accept": "application/json",
-    },
-    body: JSON.stringify({
-      coordinates: [
-        [body.startLng, body.startLat],
-        [body.endLng, body.endLat],
-      ],
-      instructions: false,
-      preference: "recommended",
-    }),
-  })
+  const destinationName = sanitizeDestinationName(body.destinationName)
 
-  const orsText = await orsResponse.text()
-  if (!orsResponse.ok) {
+  try {
+    const orsResponse = await fetch(`https://api.openrouteservice.org/v2/directions/${mode}`, {
+      method: "POST",
+      headers: {
+        "Authorization": apiKey,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+      },
+      body: JSON.stringify({
+        coordinates: [
+          [body.startLng, body.startLat],
+          [body.endLng, body.endLat],
+        ],
+        instructions: false,
+        preference: "recommended",
+      }),
+    })
+
+    const orsText = await orsResponse.text()
+    if (!orsResponse.ok) {
+      const detail = safeDetail(orsText)
+      await logEta(supabaseUrl, supabaseAnonKey, authorization, {
+        destinationName,
+        body,
+        status: "failed",
+        source: `openrouteservice ${mode}`,
+        errorMessage: `HTTP ${orsResponse.status}: ${detail}`,
+      })
+      return json(
+        {
+          error: "Route ETA unavailable",
+          status: orsResponse.status,
+          detail,
+        },
+        502,
+      )
+    }
+
+    const orsJson = JSON.parse(orsText)
+    const summary = orsJson?.routes?.[0]?.summary
+    if (!summary) {
+      await logEta(supabaseUrl, supabaseAnonKey, authorization, {
+        destinationName,
+        body,
+        status: "failed",
+        source: `openrouteservice ${mode}`,
+        errorMessage: "No route found",
+      })
+      return json({ error: "No route found" }, 404)
+    }
+
+    const distanceKm = roundOne(summary.distance / 1000)
+    const etaMinutes = Math.max(1, Math.ceil(summary.duration / 60))
+    const source = `openrouteservice ${mode}`
+    await logEta(supabaseUrl, supabaseAnonKey, authorization, {
+      destinationName,
+      body,
+      status: "calculated",
+      distanceKm,
+      etaMinutes,
+      source,
+    })
+
+    return json({
+      distanceKm,
+      etaMinutes,
+      source,
+      approximate: false,
+    })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Route ETA unavailable"
+    await logEta(supabaseUrl, supabaseAnonKey, authorization, {
+      destinationName,
+      body,
+      status: "failed",
+      source: `openrouteservice ${mode}`,
+      errorMessage: message,
+    })
     return json(
       {
         error: "Route ETA unavailable",
-        status: orsResponse.status,
-        detail: safeDetail(orsText),
+        detail: safeDetail(message),
       },
       502,
     )
   }
-
-  const orsJson = JSON.parse(orsText)
-  const summary = orsJson?.routes?.[0]?.summary
-  if (!summary) {
-    return json({ error: "No route found" }, 404)
-  }
-
-  return json({
-    distanceKm: roundOne(summary.distance / 1000),
-    etaMinutes: Math.max(1, Math.ceil(summary.duration / 60)),
-    source: `openrouteservice ${mode}`,
-    approximate: false,
-  })
 })
 
 function validateCoordinates(body: RouteEtaRequest): string | null {
@@ -104,8 +158,66 @@ function roundOne(value: number): number {
   return Math.round(value * 10) / 10
 }
 
+function sanitizeDestinationName(name: string | undefined): string {
+  const trimmed = (name ?? "Selected destination").trim()
+  return trimmed.length > 0 ? trimmed.slice(0, 120) : "Selected destination"
+}
+
 function safeDetail(text: string): string {
   return text.slice(0, 240)
+}
+
+async function logEta(
+  supabaseUrl: string,
+  supabaseAnonKey: string,
+  authorization: string,
+  params: {
+    destinationName: string
+    body: RouteEtaRequest
+    status: "calculated" | "failed"
+    source: string
+    distanceKm?: number
+    etaMinutes?: number
+    errorMessage?: string
+  },
+): Promise<void> {
+  if (!authorization.startsWith("Bearer ")) return
+
+  const userResponse = await fetch(`${supabaseUrl}/auth/v1/user`, {
+    headers: {
+      "apikey": supabaseAnonKey,
+      "Authorization": authorization,
+    },
+  })
+  if (!userResponse.ok) return
+  const user = await userResponse.json()
+  const userId = user?.id
+  if (!userId) return
+
+  const payload = {
+    user_id: userId,
+    destination_name: params.destinationName,
+    start_lat: params.body.startLat,
+    start_lng: params.body.startLng,
+    end_lat: params.body.endLat,
+    end_lng: params.body.endLng,
+    distance_km: params.distanceKm ?? null,
+    eta_minutes: params.etaMinutes ?? null,
+    source: params.source,
+    status: params.status,
+    error_message: params.errorMessage?.slice(0, 240) ?? null,
+  }
+
+  await fetch(`${supabaseUrl}/rest/v1/route_eta_logs`, {
+    method: "POST",
+    headers: {
+      "apikey": supabaseAnonKey,
+      "Authorization": authorization,
+      "Content-Type": "application/json",
+      "Prefer": "return=minimal",
+    },
+    body: JSON.stringify(payload),
+  })
 }
 
 function json(body: unknown, status = 200): Response {

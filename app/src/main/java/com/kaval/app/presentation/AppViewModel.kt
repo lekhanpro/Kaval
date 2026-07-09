@@ -73,7 +73,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val kavalApplication = application as KavalApplication
     private val repository = kavalApplication.repository
     private val locationTracker = kavalApplication.locationTracker
-    private val routeEtaClient = RouteEtaClient()
+    private val routeEtaClient = RouteEtaClient(application)
     private val safetyModes = MutableStateFlow(SafetyModes())
     private val routeEta = MutableStateFlow(RouteEtaUiState())
 
@@ -248,14 +248,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             destinationLongitude = longitude,
             journeyStatus = if (name.isBlank()) "No destination selected" else "Destination selected: $name"
         )
-        refreshRouteEta()
+        refreshRouteEtaFor(name, latitude, longitude)
     }
 
     fun refreshRouteEta() = viewModelScope.launch {
         val state = uiState.value
+        refreshRouteEtaFor(state.destinationName, state.destinationLatitude, state.destinationLongitude)
+    }
+
+    private fun refreshRouteEtaFor(
+        destinationName: String,
+        endLatitude: Double?,
+        endLongitude: Double?
+    ) = viewModelScope.launch {
+        val state = uiState.value
         val location = state.locationState.location
-        val endLatitude = state.destinationLatitude
-        val endLongitude = state.destinationLongitude
         if (location == null || endLatitude == null || endLongitude == null) {
             routeEta.value = RouteEtaUiState(
                 source = "Approximate straight-line fallback",
@@ -266,6 +273,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         routeEta.value = routeEta.value.copy(loading = true, error = null)
         routeEtaClient.fetchEta(
+            destinationName = destinationName,
             startLatitude = location.latitude,
             startLongitude = location.longitude,
             endLatitude = endLatitude,
