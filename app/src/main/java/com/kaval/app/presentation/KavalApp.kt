@@ -266,7 +266,7 @@ fun KavalApp(
                         onSos = { navController.navigate(KavalRoutes.Countdown) },
                         onSettings = { navController.navigate(KavalRoutes.Settings) },
                         onFakeCall = { navController.navigate(KavalRoutes.FakeCall) },
-                        onShareLocation = { navController.navigate(KavalRoutes.Map) },
+                        onRefresh = viewModel::refreshLocation,
                         onGuardianModeChange = viewModel::setGuardianMode,
                         onPassiveSafetyChange = viewModel::setPassiveSafety,
                         onStartJourney = { openJourneySearch() },
@@ -281,8 +281,10 @@ fun KavalApp(
                         locationAccessDenied = locationPermissionDenied,
                         onRequestLocationPermission = { beginLocationPermissionFlow() },
                         onRefreshLocation = viewModel::refreshLocation,
-                        onStartGuardianMode = { viewModel.setGuardianMode(true) },
+                        onDestinationQueryChange = viewModel::updateDestinationQuery,
+                        onSearchDestinations = viewModel::searchDestinations,
                         onDestinationSelected = viewModel::setDestination,
+                        onClearDestination = viewModel::clearDestination,
                         onStartJourney = viewModel::startJourney,
                         onRefreshRouteEta = viewModel::refreshRouteEta
                     )
@@ -385,7 +387,11 @@ fun KavalApp(
                     JourneyDestinationSearchScreen(
                         state = state,
                         onBack = { navigateBack() },
+                        onDestinationQueryChange = viewModel::updateDestinationQuery,
+                        onSearchDestinations = viewModel::searchDestinations,
                         onDestinationSelected = viewModel::setDestination,
+                        onClearDestination = viewModel::clearDestination,
+                        onRefreshLocation = viewModel::refreshLocation,
                         onRefreshRouteEta = viewModel::refreshRouteEta,
                         onStartJourney = {
                             viewModel.refreshLocation()

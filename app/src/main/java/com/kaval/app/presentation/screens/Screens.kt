@@ -15,26 +15,32 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
-import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -64,6 +70,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -75,14 +82,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -112,16 +122,24 @@ import com.kaval.app.domain.model.TrustedContact
 import com.kaval.app.domain.model.UserProfile
 import com.kaval.app.presentation.KavalUiState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun KavalScreen(content: LazyListScope.() -> Unit) {
+private fun KavalScreen(
+    onRefresh: (() -> Unit)? = null,
+    content: LazyListScope.() -> Unit
+) {
     val tokens = KavalThemeTokens.current
-    LazyColumn(
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val listContent: @Composable () -> Unit = {
+        LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(
@@ -141,6 +159,24 @@ private fun KavalScreen(content: LazyListScope.() -> Unit) {
             item { Spacer(Modifier.height(18.dp)) }
         }
     )
+    }
+    if (onRefresh == null) {
+        listContent()
+    } else {
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                onRefresh()
+                scope.launch {
+                    delay(900L)
+                    refreshing = false
+                }
+            }
+        ) {
+            listContent()
+        }
+    }
 }
 
 @Composable
@@ -149,14 +185,14 @@ fun HomeScreen(
     onSos: () -> Unit,
     onSettings: () -> Unit,
     onFakeCall: () -> Unit,
-    onShareLocation: () -> Unit,
+    onRefresh: () -> Unit,
     onGuardianModeChange: (Boolean) -> Unit,
     onPassiveSafetyChange: (Boolean) -> Unit,
     onStartJourney: () -> Unit,
     onBoarded: () -> Unit,
     onReached: () -> Unit
 ) {
-    KavalScreen {
+    KavalScreen(onRefresh = onRefresh) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -208,25 +244,9 @@ fun HomeScreen(
             KavalGlassCard {
                 KavalSectionHeader("Quick actions")
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    QuickAction("Guardian", Icons.Default.LocationOn, Modifier.weight(1f), onStartJourney)
                     QuickAction("Fake call", Icons.Default.Phone, Modifier.weight(1f), onFakeCall)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     QuickAction("Test SOS", Icons.Default.Warning, Modifier.weight(1f), onSos)
-                    QuickAction("Maps", Icons.Default.Map, Modifier.weight(1f), onShareLocation)
                 }
-            }
-        }
-        item {
-            KavalGlassCard {
-                val completed = listOf(
-                    state.locationState.status == LocationStatus.LIVE || state.locationState.status == LocationStatus.APPROXIMATE,
-                    state.contacts.isNotEmpty(),
-                    !state.demoMode,
-                    state.audioEvidenceEnabled
-                ).count { it }
-                KavalSectionHeader("Setup completion", "$completed of 4 safety essentials ready")
-                Text("Keep this boring now so emergency mode can stay simple later.", color = KavalColors.Muted)
             }
         }
     }
@@ -266,17 +286,16 @@ fun MapScreen(
     locationAccessDenied: Boolean,
     onRequestLocationPermission: () -> Unit,
     onRefreshLocation: () -> Unit,
-    onStartGuardianMode: () -> Unit,
+    onDestinationQueryChange: (String) -> Unit,
+    onSearchDestinations: () -> Unit,
     onDestinationSelected: (String, Double?, Double?) -> Unit,
+    onClearDestination: () -> Unit,
     onStartJourney: () -> Unit,
     onRefreshRouteEta: () -> Unit
 ) {
     val context = LocalContext.current
     val locationState = state.locationState
     var recenterSignal by remember { mutableIntStateOf(0) }
-    var destinationName by remember { mutableStateOf(state.destinationName) }
-    var destinationLatitude by remember { mutableStateOf(state.destinationLatitude?.toString().orEmpty()) }
-    var destinationLongitude by remember { mutableStateOf(state.destinationLongitude?.toString().orEmpty()) }
     KavalScreen {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -285,7 +304,7 @@ fun MapScreen(
                 }
                 Column {
                     Text("GPS Status", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text("Supports SOS, Journey, and Guardian Mode", color = KavalColors.Muted)
+                    Text("Supports SOS and Journey route guidance", color = KavalColors.Muted)
                 }
             }
         }
@@ -304,6 +323,9 @@ fun MapScreen(
                 ) {
                     MapLibreLocationMap(
                         location = locationState.location,
+                        destinationLatitude = state.destinationLatitude,
+                        destinationLongitude = state.destinationLongitude,
+                        routePoints = state.destinationRoutePoints,
                         mapTilerKey = BuildConfig.MAPTILER_KEY,
                         recenterSignal = recenterSignal,
                         modifier = Modifier.fillMaxSize()
@@ -395,69 +417,75 @@ fun MapScreen(
         }
         item {
             KavalGlassCard {
-                KavalSectionHeader("Guardian Mode", "Map supports SOS, Journey, and Guardian Mode.")
-                KavalPrimaryButton("Start Guardian Mode", onStartGuardianMode, Modifier.fillMaxWidth())
-            }
-        }
-        item {
-            KavalGlassCard {
-                KavalSectionHeader("Destination ETA", "Search in Maps, then paste destination coordinates for an approximate route-free ETA.")
+                KavalSectionHeader("Route guidance", "Type a destination, choose a place, then calculate route ETA from live GPS.")
                 OutlinedTextField(
-                    value = destinationName,
-                    onValueChange = { destinationName = it },
-                    label = { Text("Destination name or address") },
-                    modifier = Modifier.fillMaxWidth()
+                    value = state.destinationSearchQuery,
+                    onValueChange = onDestinationQueryChange,
+                    label = { Text("Destination") },
+                    placeholder = { Text("Where do you want to go?") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = destinationLatitude,
-                        onValueChange = { destinationLatitude = it },
-                        label = { Text("Latitude") },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
+                    KavalSecondaryButton(
+                        if (state.destinationSearchLoading) "Searching..." else "Retry search",
+                        onSearchDestinations,
+                        Modifier.weight(1f)
                     )
-                    OutlinedTextField(
-                        value = destinationLongitude,
-                        onValueChange = { destinationLongitude = it },
-                        label = { Text("Longitude") },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
+                    KavalSecondaryButton(
+                        "Refresh GPS",
+                        onRefreshLocation,
+                        Modifier.weight(1f)
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    KavalSecondaryButton(
-                        "Search map",
-                        {
-                            val query = Uri.encode(destinationName.ifBlank { "destination" })
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$query")))
-                        },
-                        Modifier.weight(1f)
-                    )
-                    KavalPrimaryButton(
-                        "Use destination",
-                        {
-                            onDestinationSelected(
-                                destinationName.ifBlank { "Selected destination" },
-                                destinationLatitude.toDoubleOrNull(),
-                                destinationLongitude.toDoubleOrNull()
-                            )
-                        },
-                        Modifier.weight(1f)
-                    )
+                state.destinationSearchError?.let { Text(it, color = KavalColors.Warning) }
+                if (state.destinationSearchLoading) {
+                    Text("Fetching place suggestions...", color = KavalColors.Muted)
+                }
+                state.destinationSuggestions.forEach { suggestion ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(suggestion.name, fontWeight = FontWeight.Bold)
+                            Text(suggestion.address, color = KavalColors.Muted)
+                            suggestion.distanceKm?.let { distance ->
+                                Text("${"%.1f".format(distance)} km away", color = KavalColors.Muted)
+                            }
+                        }
+                        TextButton(
+                            onClick = {
+                                onDestinationSelected(
+                                    suggestion.name,
+                                    suggestion.latitude,
+                                    suggestion.longitude
+                                )
+                            }
+                        ) { Text("Choose") }
+                    }
                 }
                 if (state.destinationName.isNotBlank()) {
-                    Text("Destination: ${state.destinationName}", fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Selected destination", color = KavalColors.Muted)
+                            Text(state.destinationName, fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(onClick = onClearDestination) { Text("Clear") }
+                    }
                     if (state.destinationDistanceKm != null && state.destinationEtaMinutes != null) {
+                        Text("ETA: ${state.destinationEtaMinutes} min", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text("Distance: ${"%.1f".format(state.destinationDistanceKm)} km")
-                        Text("ETA: about ${state.destinationEtaMinutes} min")
                         Text(
                             if (state.destinationEtaApproximate) {
                                 "Approximate straight-line fallback"
                             } else {
-                                "Route ETA from ${state.destinationEtaSource}"
+                                "Suggested route from ${state.destinationEtaSource}"
                             },
                             color = if (state.destinationEtaApproximate) KavalColors.Warning else KavalColors.Safe
                         )
+                        Text("Safety scoring is not available yet, so Kaval does not call this the safest route.", color = KavalColors.Muted)
                         state.destinationEtaError?.let { Text("Route issue: $it", color = KavalColors.Warning) }
                         KavalSecondaryButton(
                             if (state.destinationEtaLoading) "Calculating route..." else "Refresh route ETA",
@@ -570,15 +598,14 @@ private fun formatLocationAge(timestampMillis: Long): String {
 fun JourneyDestinationSearchScreen(
     state: KavalUiState,
     onBack: () -> Unit,
+    onDestinationQueryChange: (String) -> Unit,
+    onSearchDestinations: () -> Unit,
     onDestinationSelected: (String, Double?, Double?) -> Unit,
+    onClearDestination: () -> Unit,
+    onRefreshLocation: () -> Unit,
     onRefreshRouteEta: () -> Unit,
     onStartJourney: () -> Unit
 ) {
-    val context = LocalContext.current
-    var query by remember { mutableStateOf("") }
-    var latitude by remember { mutableStateOf("") }
-    var longitude by remember { mutableStateOf("") }
-
     Scaffold(topBar = { KavalTopBar("Where are you going?", onBack) }) { padding ->
         LazyColumn(
             modifier = Modifier
@@ -590,10 +617,10 @@ fun JourneyDestinationSearchScreen(
         ) {
             item {
                 OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = { Text("Search destination") },
-                    placeholder = { Text("Enter a place, address, or map search") },
+                    value = state.destinationSearchQuery,
+                    onValueChange = onDestinationQueryChange,
+                    label = { Text("Destination") },
+                    placeholder = { Text("Where do you want to go?") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
@@ -601,60 +628,79 @@ fun JourneyDestinationSearchScreen(
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     KavalSecondaryButton(
-                        "Open map search",
-                        {
-                            val encoded = Uri.encode(query.ifBlank { "destination" })
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encoded")))
-                        },
+                        if (state.destinationSearchLoading) "Searching..." else "Retry search",
+                        onSearchDestinations,
                         Modifier.weight(1f)
                     )
                     KavalSecondaryButton(
                         "Refresh GPS",
-                        {
-                            Toast.makeText(context, "Use the Maps screen refresh if GPS is stale.", Toast.LENGTH_SHORT).show()
-                        },
+                        onRefreshLocation,
                         Modifier.weight(1f)
                     )
                 }
             }
             item {
                 KavalGlassCard {
-                    KavalSectionHeader("Destination coordinates", "For now, paste coordinates from Maps to calculate an approximate ETA.")
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(latitude, { latitude = it }, label = { Text("Latitude") }, modifier = Modifier.weight(1f), singleLine = true)
-                        OutlinedTextField(longitude, { longitude = it }, label = { Text("Longitude") }, modifier = Modifier.weight(1f), singleLine = true)
+                    KavalSectionHeader("Suggestions", "Choose the matching place to calculate route ETA.")
+                    state.destinationSearchError?.let { Text(it, color = KavalColors.Warning) }
+                    if (state.destinationSearchLoading) {
+                        Text("Fetching place suggestions...", color = KavalColors.Muted)
                     }
-                    KavalPrimaryButton(
-                        "Calculate ETA",
-                        {
-                            onDestinationSelected(
-                                query.ifBlank { "Selected destination" },
-                                latitude.toDoubleOrNull(),
-                                longitude.toDoubleOrNull()
-                            )
-                        },
-                        Modifier.fillMaxWidth()
-                    )
+                    if (state.destinationSuggestions.isEmpty() && !state.destinationSearchLoading && state.destinationSearchError == null) {
+                        Text("Start typing to see live place suggestions.", color = KavalColors.Muted)
+                    }
+                    state.destinationSuggestions.forEach { suggestion ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(suggestion.name, fontWeight = FontWeight.Bold)
+                                Text(suggestion.address, color = KavalColors.Muted)
+                                suggestion.distanceKm?.let { distance ->
+                                    Text("${"%.1f".format(distance)} km away", color = KavalColors.Muted)
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    onDestinationSelected(
+                                        suggestion.name,
+                                        suggestion.latitude,
+                                        suggestion.longitude
+                                    )
+                                }
+                            ) { Text("Choose") }
+                        }
+                    }
                 }
             }
             item {
                 KavalGlassCard {
                     KavalSectionHeader("ETA preview")
-                    Text(
-                        state.destinationName.ifBlank { "No destination selected yet." },
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (state.destinationName.isBlank()) "No destination selected yet." else state.destinationName, fontWeight = FontWeight.Bold)
+                            if (state.destinationRoutePoints.isNotEmpty()) {
+                                Text("Route drawn on map with ${state.destinationRoutePoints.size} points.", color = KavalColors.Muted)
+                            }
+                        }
+                        if (state.destinationName.isNotBlank()) {
+                            TextButton(onClick = onClearDestination) { Text("Clear") }
+                        }
+                    }
                     if (state.destinationDistanceKm != null && state.destinationEtaMinutes != null) {
+                        Text("ETA: ${state.destinationEtaMinutes} min", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text("Distance: ${"%.1f".format(state.destinationDistanceKm)} km")
-                        Text("ETA: about ${state.destinationEtaMinutes} min")
                         Text(
                             if (state.destinationEtaApproximate) {
                                 "Approximate straight-line fallback"
                             } else {
-                                "Route ETA from ${state.destinationEtaSource}"
+                                "Suggested route from ${state.destinationEtaSource}"
                             },
                             color = if (state.destinationEtaApproximate) KavalColors.Warning else KavalColors.Safe
                         )
+                        Text("Safety scoring is not available yet, so Kaval does not call this the safest route.", color = KavalColors.Muted)
                         state.destinationEtaError?.let { Text("Route issue: $it", color = KavalColors.Warning) }
                         KavalSecondaryButton(
                             if (state.destinationEtaLoading) "Calculating route..." else "Refresh route ETA",
@@ -1541,25 +1587,9 @@ fun FakeCallScreen(onBack: () -> Unit) {
     var answered by remember { mutableStateOf(false) }
     var remainingDelaySeconds by remember { mutableIntStateOf(0) }
     var scheduleGeneration by remember { mutableIntStateOf(0) }
-    var ttsReady by remember { mutableStateOf(false) }
-    var textToSpeech by remember { mutableStateOf<TextToSpeech?>(null) }
+    var callDurationSeconds by remember { mutableIntStateOf(0) }
     val callers = listOf("Mom", "Brother", "Friend", "Emergency Contact")
     val delays = listOf("Immediate", "10 sec", "30 sec", "1 min")
-
-    DisposableEffect(context) {
-        val engine = TextToSpeech(context) { status ->
-            ttsReady = status == TextToSpeech.SUCCESS
-            if (status == TextToSpeech.SUCCESS) {
-                textToSpeech?.language = Locale.getDefault()
-            }
-        }
-        textToSpeech = engine
-        onDispose {
-            engine.stop()
-            engine.shutdown()
-            textToSpeech = null
-        }
-    }
 
     LaunchedEffect(scheduleGeneration) {
         if (remainingDelaySeconds > 0) {
@@ -1598,45 +1628,74 @@ fun FakeCallScreen(onBack: () -> Unit) {
         }
     }
 
-    LaunchedEffect(answered, ttsReady) {
-        if (answered && ttsReady) {
-            delay(700)
-            val script = when (caller) {
-                "Mom" -> "Hi, I need you to come home now. I am waiting for you."
-                "Brother" -> "Hey, where are you? I need to pick you up right away."
-                "Friend" -> "Hi, something urgent came up. Please meet me outside now."
-                else -> "Hello. Please move to a safe place and call me back immediately."
+    LaunchedEffect(answered, incoming) {
+        if (answered && incoming) {
+            callDurationSeconds = 0
+            while (answered && incoming) {
+                delay(1_000L)
+                callDurationSeconds += 1
             }
-            textToSpeech?.speak(script, TextToSpeech.QUEUE_FLUSH, null, "kaval_fake_call")
         }
     }
 
-    Scaffold(topBar = { KavalTopBar("Safety Call Mode", onBack) }) { padding ->
-        if (incoming) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF07111F))
-                    .padding(padding)
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
+    if (incoming) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF05070B))
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                    Icon(Icons.Default.Phone, contentDescription = null, modifier = Modifier.size(72.dp), tint = KavalColors.Safe)
-                    Text(if (answered) "Call in progress" else "Incoming call", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Text(caller, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black)
-                    if (answered) {
-                        Text(if (ttsReady) "Caller audio is playing" else "Preparing caller audio...", color = Color.White.copy(alpha = 0.78f))
-                        KavalPrimaryButton("End Call", { incoming = false; answered = false }, emergency = true)
-                    } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            KavalPrimaryButton("Answer", { answered = true }, emergency = false)
-                            KavalPrimaryButton("Decline", { incoming = false; answered = false }, emergency = true)
+                Spacer(Modifier.height(18.dp))
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(112.dp)
+                            .background(Color(0xFF1F2937), RoundedCornerShape(56.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(caller.firstOrNull()?.uppercase() ?: "C", style = MaterialTheme.typography.displayMedium, color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                    Text(caller, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black, color = Color.White)
+                    Text(
+                        if (answered) formatCallDuration(callDurationSeconds) else "Calling...",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White.copy(alpha = 0.72f)
+                    )
+                }
+                if (answered) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                            CallControl("Mute", Icons.Default.Pause)
+                            CallControl("Speaker", Icons.Default.GraphicEq)
+                            CallControl("Keypad", Icons.Default.Menu)
+                        }
+                        FloatingActionButton(
+                            onClick = { incoming = false; answered = false },
+                            containerColor = Color(0xFFE53935),
+                            contentColor = Color.White
+                        ) {
+                            Icon(Icons.Default.Call, contentDescription = "End call")
                         }
                     }
+                } else {
+                    IncomingCallResponder(
+                        onAnswer = { answered = true },
+                        onDecline = { incoming = false; answered = false }
+                    )
                 }
+                Spacer(Modifier.height(18.dp))
             }
-        } else {
+        }
+        return
+    }
+
+    Scaffold(topBar = { KavalTopBar("Call setup", onBack) }) { padding ->
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1647,19 +1706,22 @@ fun FakeCallScreen(onBack: () -> Unit) {
             ) {
                 item {
                     KavalGlassCard {
-                        KavalSectionHeader("Why do you need this call?")
-                        Text("Pick the situation first. Kaval will suggest the safest call style.", color = KavalColors.Muted)
-                        KavalSecondaryButton("Awkward social situation", { caller = "Friend"; delayLabel = "Immediate" }, Modifier.fillMaxWidth())
-                        KavalSecondaryButton("Cab / auto ride feels unsafe", { caller = "Emergency Contact"; delayLabel = "Immediate" }, Modifier.fillMaxWidth())
-                        KavalSecondaryButton("I need an exit excuse", { caller = "Brother"; delayLabel = "10 sec" }, Modifier.fillMaxWidth())
-                        KavalSecondaryButton("I just want a simulated call", {}, Modifier.fillMaxWidth())
+                        KavalSectionHeader("Caller display name", "This is the name shown on the incoming call screen.")
+                        OutlinedTextField(
+                            value = caller,
+                            onValueChange = { caller = it.take(32) },
+                            label = { Text("Contact name") },
+                            placeholder = { Text("Mom, Friend, Driver...") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
                     }
                 }
-                item { ChoiceGroup("Caller Name", callers, caller) { caller = it } }
+                item { ChoiceGroup("Quick names", callers, caller) { caller = it } }
                 item { ChoiceGroup("Delay", delays, delayLabel) { delayLabel = it } }
                 item {
                     KavalPrimaryButton(
-                        text = if (remainingDelaySeconds > 0) "Safety Call Scheduled" else "Start Safety Call",
+                        text = if (remainingDelaySeconds > 0) "Call Scheduled" else "Start Call",
                         onClick = {
                             remainingDelaySeconds = when (delayLabel) {
                                 "10 sec" -> 10
@@ -1679,9 +1741,9 @@ fun FakeCallScreen(onBack: () -> Unit) {
                 if (remainingDelaySeconds > 0) {
                     item {
                         KavalGlassCard {
-                            Text("Incoming fake call will appear in $remainingDelaySeconds seconds.")
+                            Text("Incoming call will appear in $remainingDelaySeconds seconds.")
                             KavalSecondaryButton(
-                                "Cancel Scheduled Call",
+                                "Cancel Call",
                                 {
                                     scheduleGeneration += 1
                                     remainingDelaySeconds = 0
@@ -1692,8 +1754,108 @@ fun FakeCallScreen(onBack: () -> Unit) {
                     }
                 }
             }
+    }
+}
+
+@Composable
+private fun IncomingCallResponder(
+    onAnswer: () -> Unit,
+    onDecline: () -> Unit
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(26.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CallShortcut("Remind Me", Icons.Default.Info)
+            CallShortcut("Message", Icons.Default.Send)
+        }
+        SlideToAnswer(onAnswer = onAnswer)
+        TextButton(onClick = onDecline) {
+            Text("Decline", color = Color.White.copy(alpha = 0.68f))
         }
     }
+}
+
+@Composable
+private fun CallShortcut(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(24.dp))
+        Text(label, color = Color.White.copy(alpha = 0.82f), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun SlideToAnswer(onAnswer: () -> Unit) {
+    val density = LocalDensity.current
+    val thumbSize = 54.dp
+    var thumbOffsetPx by remember { mutableStateOf(0f) }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .width(270.dp)
+            .height(64.dp)
+            .clip(RoundedCornerShape(32.dp))
+            .background(Color(0xFFC7C7CC).copy(alpha = 0.82f))
+            .padding(5.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        val maxOffsetPx = with(density) { (maxWidth - thumbSize - 10.dp).toPx() }.coerceAtLeast(0f)
+        val dragState = rememberDraggableState { delta ->
+            thumbOffsetPx = (thumbOffsetPx + delta).coerceIn(0f, maxOffsetPx)
+        }
+        Text(
+            "slide to answer",
+            modifier = Modifier.align(Alignment.Center),
+            color = Color(0xFF5E5E64),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold
+        )
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(thumbOffsetPx.roundToInt(), 0) }
+                .size(thumbSize)
+                .clip(RoundedCornerShape(27.dp))
+                .background(Color.White)
+                .draggable(
+                    orientation = Orientation.Horizontal,
+                    state = dragState,
+                    onDragStopped = {
+                        if (thumbOffsetPx >= maxOffsetPx * 0.72f) {
+                            thumbOffsetPx = maxOffsetPx
+                            onAnswer()
+                        } else {
+                            thumbOffsetPx = 0f
+                        }
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Default.Call, contentDescription = "Slide to answer", tint = Color(0xFF61C46E))
+        }
+    }
+}
+
+@Composable
+private fun CallControl(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = label, tint = Color.White)
+        }
+        Text(label, color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+private fun formatCallDuration(seconds: Int): String {
+    val minutes = seconds / 60
+    val remainingSeconds = seconds % 60
+    return "%02d:%02d".format(minutes, remainingSeconds)
 }
 
 private fun android.content.Context.kavalVibrator(): Vibrator? {

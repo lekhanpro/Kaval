@@ -6,7 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.kaval.app.KavalApplication
 import com.kaval.app.data.remote.TrackingUploadState
 import com.kaval.app.data.remote.TrackingUploadStatus
+import com.kaval.app.data.remote.DestinationSuggestion
 import com.kaval.app.data.remote.RouteEtaClient
+import com.kaval.app.data.remote.RoutePoint
 import com.kaval.app.domain.model.AppearanceSettings
 import com.kaval.app.domain.model.EmergencyAlert
 import com.kaval.app.domain.model.KavalLocationState
@@ -19,7 +21,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 data class KavalUiState(
     val contacts: List<TrustedContact> = emptyList(),
@@ -46,7 +55,12 @@ data class KavalUiState(
     val destinationEtaSource: String = "No route selected",
     val destinationEtaLoading: Boolean = false,
     val destinationEtaError: String? = null,
-    val destinationEtaApproximate: Boolean = true
+    val destinationEtaApproximate: Boolean = true,
+    val destinationRoutePoints: List<RoutePoint> = emptyList(),
+    val destinationSearchQuery: String = "",
+    val destinationSuggestions: List<DestinationSuggestion> = emptyList(),
+    val destinationSearchLoading: Boolean = false,
+    val destinationSearchError: String? = null
 )
 
 private data class SafetyModes(
@@ -66,7 +80,15 @@ private data class RouteEtaUiState(
     val source: String = "No route selected",
     val loading: Boolean = false,
     val error: String? = null,
-    val approximate: Boolean = true
+    val approximate: Boolean = true,
+    val routePoints: List<RoutePoint> = emptyList()
+)
+
+private data class DestinationSearchUiState(
+    val query: String = "",
+    val suggestions: List<DestinationSuggestion> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null
 )
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -76,6 +98,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val routeEtaClient = RouteEtaClient(application)
     private val safetyModes = MutableStateFlow(SafetyModes())
     private val routeEta = MutableStateFlow(RouteEtaUiState())
+    private val destinationSearch = MutableStateFlow(DestinationSearchUiState())
+    private var destinationSearchJob: Job? = null
+    private var routeRefreshJob: Job? = null
+    private var lastRouteOriginLatitude: Double? = null
+    private var lastRouteOriginLongitude: Double? = null
+
+    private val routeAndSearch = combine(routeEta, destinationSearch) { route, search ->
+        route to search
+    }
 
     private val appearanceRetentionAndAudio = combine(
         repository.appearance,
@@ -116,8 +147,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         safetyModes,
         locationTracker.state,
         TrackingUploadStatus.state,
-        routeEta
-    ) { state, modes, locationState, trackingUploadState, route ->
+        routeAndSearch
+    ) { state, modes, locationState, trackingUploadState, routeSearch ->
+        val (route, search) = routeSearch
         val approximateDistance = calculateApproxDistanceKm(
             locationState.location?.latitude,
             locationState.location?.longitude,
@@ -142,12 +174,42 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ?: if (approximateDistance != null) "Approximate straight-line fallback" else "No route selected",
             destinationEtaLoading = route.loading,
             destinationEtaError = route.error,
-            destinationEtaApproximate = route.distanceKm == null || route.approximate
+            destinationEtaApproximate = route.distanceKm == null || route.approximate,
+            destinationRoutePoints = route.routePoints,
+            destinationSearchQuery = search.query,
+            destinationSuggestions = search.suggestions,
+            destinationSearchLoading = search.loading,
+            destinationSearchError = search.error
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), KavalUiState())
 
     init {
         locationTracker.refreshPermissionState()
+        viewModelScope.launch {
+            locationTracker.state.collect { locationState ->
+                val location = locationState.location ?: return@collect
+                val modes = safetyModes.value
+                if (modes.destinationLatitude == null || modes.destinationLongitude == null) return@collect
+                val lastLatitude = lastRouteOriginLatitude
+                val lastLongitude = lastRouteOriginLongitude
+                val movedEnough = if (lastLatitude == null || lastLongitude == null) {
+                    true
+                } else {
+                    distanceMeters(lastLatitude, lastLongitude, location.latitude, location.longitude) >= 75.0
+                }
+                if (movedEnough && routeEta.value.loading.not()) {
+                    routeRefreshJob?.cancel()
+                    routeRefreshJob = viewModelScope.launch {
+                        delay(1_500L)
+                        refreshRouteEtaFor(
+                            modes.destinationName,
+                            modes.destinationLatitude,
+                            modes.destinationLongitude
+                        )
+                    }
+                }
+            }
+        }
     }
 
     fun refreshLocationPermission() {
@@ -248,7 +310,74 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             destinationLongitude = longitude,
             journeyStatus = if (name.isBlank()) "No destination selected" else "Destination selected: $name"
         )
+        lastRouteOriginLatitude = null
+        lastRouteOriginLongitude = null
+        destinationSearch.value = destinationSearch.value.copy(
+            query = name,
+            suggestions = emptyList(),
+            loading = false,
+            error = null
+        )
         refreshRouteEtaFor(name, latitude, longitude)
+    }
+
+    fun clearDestination() {
+        safetyModes.value = safetyModes.value.copy(
+            destinationName = "",
+            destinationLatitude = null,
+            destinationLongitude = null,
+            journeyStatus = "No destination selected"
+        )
+        destinationSearchJob?.cancel()
+        routeRefreshJob?.cancel()
+        lastRouteOriginLatitude = null
+        lastRouteOriginLongitude = null
+        destinationSearch.value = DestinationSearchUiState()
+        routeEta.value = RouteEtaUiState()
+    }
+
+    fun updateDestinationQuery(query: String) {
+        destinationSearchJob?.cancel()
+        destinationSearch.value = destinationSearch.value.copy(query = query, error = null)
+        if (query.trim().length < 3) {
+            destinationSearch.value = destinationSearch.value.copy(suggestions = emptyList(), loading = false)
+            return
+        }
+        destinationSearchJob = viewModelScope.launch {
+            delay(450L)
+            searchDestinations()
+        }
+    }
+
+    fun searchDestinations() = viewModelScope.launch {
+        val query = destinationSearch.value.query.trim()
+        if (query.length < 3) {
+            destinationSearch.value = destinationSearch.value.copy(
+                suggestions = emptyList(),
+                loading = false,
+                error = "Enter at least 3 characters to search."
+            )
+            return@launch
+        }
+        val location = uiState.value.locationState.location
+        destinationSearch.value = destinationSearch.value.copy(loading = true, error = null)
+        routeEtaClient.searchDestinations(
+            query = query,
+            nearLatitude = location?.latitude,
+            nearLongitude = location?.longitude
+        ).onSuccess { suggestions ->
+            destinationSearch.value = destinationSearch.value.copy(
+                suggestions = suggestions,
+                loading = false,
+                error = if (suggestions.isEmpty()) "No places found. Try a different search." else null
+            )
+        }.onFailure { error ->
+            destinationSearch.value = destinationSearch.value.copy(
+                suggestions = emptyList(),
+                loading = false,
+                error = error.message ?: "Destination search failed."
+            )
+        }
     }
 
     fun refreshRouteEta() = viewModelScope.launch {
@@ -283,8 +412,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 distanceKm = result.distanceKm,
                 etaMinutes = result.etaMinutes,
                 source = result.source,
-                approximate = result.approximate
+                approximate = result.approximate,
+                routePoints = result.routePoints
             )
+            lastRouteOriginLatitude = location.latitude
+            lastRouteOriginLongitude = location.longitude
         }.onFailure { error ->
             routeEta.value = RouteEtaUiState(
                 source = "Approximate straight-line fallback",
@@ -329,6 +461,24 @@ private fun calculateApproxEtaMinutes(distanceKm: Double?): Int? {
     if (distanceKm == null) return null
     return kotlin.math.ceil((distanceKm / 25.0) * 60.0).toInt().coerceAtLeast(1)
 }
+
+private fun distanceMeters(
+    startLatitude: Double,
+    startLongitude: Double,
+    endLatitude: Double,
+    endLongitude: Double
+): Double {
+    val earthRadiusMeters = 6_371_000.0
+    val dLat = (endLatitude - startLatitude).toRadians()
+    val dLng = (endLongitude - startLongitude).toRadians()
+    val startLat = startLatitude.toRadians()
+    val endLat = endLatitude.toRadians()
+    val a = sin(dLat / 2) * sin(dLat / 2) +
+        cos(startLat) * cos(endLat) * sin(dLng / 2) * sin(dLng / 2)
+    return earthRadiusMeters * 2 * atan2(sqrt(a), sqrt(1 - a))
+}
+
+private fun Double.toRadians(): Double = this * PI / 180.0
 
 private fun buildEmergencyMessage(profile: UserProfile): String {
     return """

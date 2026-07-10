@@ -62,6 +62,7 @@ Deno.serve(async (req) => {
           [body.endLng, body.endLat],
         ],
         instructions: false,
+        geometry: true,
         preference: "recommended",
       }),
     })
@@ -87,7 +88,7 @@ Deno.serve(async (req) => {
     }
 
     const orsJson = JSON.parse(orsText)
-    const summary = orsJson?.routes?.[0]?.summary
+    const summary = orsJson?.features?.[0]?.properties?.summary ?? orsJson?.routes?.[0]?.summary
     if (!summary) {
       await logEta(supabaseUrl, supabaseAnonKey, authorization, {
         destinationName,
@@ -102,6 +103,7 @@ Deno.serve(async (req) => {
     const distanceKm = roundOne(summary.distance / 1000)
     const etaMinutes = Math.max(1, Math.ceil(summary.duration / 60))
     const source = `openrouteservice ${mode}`
+    const routeCoordinates = extractRouteCoordinates(orsJson)
     await logEta(supabaseUrl, supabaseAnonKey, authorization, {
       destinationName,
       body,
@@ -116,6 +118,7 @@ Deno.serve(async (req) => {
       etaMinutes,
       source,
       approximate: false,
+      routeCoordinates,
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : "Route ETA unavailable"
@@ -165,6 +168,64 @@ function sanitizeDestinationName(name: string | undefined): string {
 
 function safeDetail(text: string): string {
   return text.slice(0, 240)
+}
+
+function extractRouteCoordinates(orsJson: any): Array<{ latitude: number; longitude: number }> {
+  const geometry = orsJson?.features?.[0]?.geometry ?? orsJson?.routes?.[0]?.geometry
+  if (typeof geometry === "string") {
+    return decodePolyline(geometry)
+  }
+  const coordinates = geometry?.coordinates
+  if (!Array.isArray(coordinates)) return []
+  return coordinates
+    .map((coordinate: any) => {
+      if (!Array.isArray(coordinate) || coordinate.length < 2) return null
+      const longitude = Number(coordinate[0])
+      const latitude = Number(coordinate[1])
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null
+      return { latitude, longitude }
+    })
+    .filter(Boolean)
+}
+
+function decodePolyline(encoded: string): Array<{ latitude: number; longitude: number }> {
+  const coordinates: Array<{ latitude: number; longitude: number }> = []
+  let index = 0
+  let latitude = 0
+  let longitude = 0
+
+  while (index < encoded.length) {
+    const latResult = decodePolylineValue(encoded, index)
+    index = latResult.nextIndex
+    latitude += latResult.value
+
+    const lngResult = decodePolylineValue(encoded, index)
+    index = lngResult.nextIndex
+    longitude += lngResult.value
+
+    coordinates.push({
+      latitude: latitude / 1e5,
+      longitude: longitude / 1e5,
+    })
+  }
+
+  return coordinates
+}
+
+function decodePolylineValue(encoded: string, startIndex: number): { value: number; nextIndex: number } {
+  let result = 0
+  let shift = 0
+  let index = startIndex
+  let byte: number
+
+  do {
+    byte = encoded.charCodeAt(index++) - 63
+    result |= (byte & 0x1f) << shift
+    shift += 5
+  } while (byte >= 0x20 && index < encoded.length)
+
+  const value = (result & 1) !== 0 ? ~(result >> 1) : result >> 1
+  return { value, nextIndex: index }
 }
 
 async function logEta(

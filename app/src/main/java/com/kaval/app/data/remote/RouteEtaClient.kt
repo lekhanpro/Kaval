@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -15,7 +16,21 @@ data class RouteEtaResult(
     val distanceKm: Double,
     val etaMinutes: Int,
     val source: String,
-    val approximate: Boolean
+    val approximate: Boolean,
+    val routePoints: List<RoutePoint> = emptyList()
+)
+
+data class RoutePoint(
+    val latitude: Double,
+    val longitude: Double
+)
+
+data class DestinationSuggestion(
+    val name: String,
+    val address: String,
+    val latitude: Double,
+    val longitude: Double,
+    val distanceKm: Double? = null
 )
 
 class RouteEtaClient(context: Context) {
@@ -41,14 +56,41 @@ class RouteEtaClient(context: Context) {
             .put("endLat", endLatitude)
             .put("endLng", endLongitude)
             .put("mode", "driving-car")
-        val response = request(body.toString(), session.accessToken)
+        val response = requestFunction("route-eta", body.toString(), session.accessToken)
         val json = JSONObject(response)
         RouteEtaResult(
             distanceKm = json.getDouble("distanceKm"),
             etaMinutes = json.getInt("etaMinutes"),
             source = json.optString("source", "route service"),
-            approximate = json.optBoolean("approximate", false)
+            approximate = json.optBoolean("approximate", false),
+            routePoints = json.optJSONArray("routeCoordinates").toRoutePoints()
         )
+    }
+
+    suspend fun searchDestinations(
+        query: String,
+        nearLatitude: Double?,
+        nearLongitude: Double?
+    ): Result<List<DestinationSuggestion>> = runCatching {
+        require(isConfigured) { "Destination search backend is not configured." }
+        require(query.trim().length >= 3) { "Enter at least 3 characters to search." }
+        val session = authenticatedSession()
+        val body = JSONObject()
+            .put("query", query.trim())
+            .put("nearLat", nearLatitude ?: JSONObject.NULL)
+            .put("nearLng", nearLongitude ?: JSONObject.NULL)
+        val response = requestFunction("destination-search", body.toString(), session.accessToken)
+        val suggestions = JSONObject(response).optJSONArray("suggestions") ?: JSONArray()
+        List(suggestions.length()) { index ->
+            val item = suggestions.getJSONObject(index)
+            DestinationSuggestion(
+                name = item.optString("name", "Selected destination"),
+                address = item.optString("address", "Address unavailable"),
+                latitude = item.getDouble("latitude"),
+                longitude = item.getDouble("longitude"),
+                distanceKm = if (item.isNull("distanceKm")) null else item.optDouble("distanceKm")
+            )
+        }
     }
 
     private suspend fun authenticatedSession(): SupabaseAuthSession = authMutex.withLock {
@@ -113,8 +155,8 @@ class RouteEtaClient(context: Context) {
         }
     }
 
-    private suspend fun request(body: String, accessToken: String): String = withContext(Dispatchers.IO) {
-        val connection = URI("${BuildConfig.SUPABASE_URL.trimEnd('/')}/functions/v1/route-eta")
+    private suspend fun requestFunction(functionName: String, body: String, accessToken: String): String = withContext(Dispatchers.IO) {
+        val connection = URI("${BuildConfig.SUPABASE_URL.trimEnd('/')}/functions/v1/$functionName")
             .toURL()
             .openConnection() as HttpURLConnection
         try {
@@ -133,7 +175,19 @@ class RouteEtaClient(context: Context) {
                 ?.use { it.readText() }
                 .orEmpty()
             if (status !in 200..299) {
-                throw IOException("Route ETA failed ($status): ${responseBody.take(180)}")
+                val label = when (functionName) {
+                    "destination-search" -> "Destination search"
+                    "route-eta" -> "Route ETA"
+                    else -> functionName
+                }
+                val deploymentHint = when {
+                    status == 404 && functionName == "destination-search" ->
+                        "Destination search backend is not deployed yet."
+                    status == 404 && functionName == "route-eta" ->
+                        "Route ETA backend is not deployed yet."
+                    else -> "$label failed ($status): ${responseBody.take(180)}"
+                }
+                throw IOException(deploymentHint)
             }
             responseBody
         } finally {
@@ -151,5 +205,16 @@ class RouteEtaClient(context: Context) {
             refreshToken = json.getString("refresh_token"),
             expiresAtMillis = System.currentTimeMillis() + expiresInSeconds * 1_000L
         )
+    }
+
+    private fun JSONArray?.toRoutePoints(): List<RoutePoint> {
+        if (this == null) return emptyList()
+        return List(length()) { index ->
+            val item = getJSONObject(index)
+            RoutePoint(
+                latitude = item.getDouble("latitude"),
+                longitude = item.getDouble("longitude")
+            )
+        }
     }
 }
