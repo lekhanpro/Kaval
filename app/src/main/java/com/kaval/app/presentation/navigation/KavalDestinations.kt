@@ -20,5 +20,11 @@ object KavalRoutes {
     const val JourneySearch = "journey_search"
     const val FakeCall = "fake_call"
     const val Countdown = "countdown"
-    const val EmergencyMode = "emergency_mode"
+    const val EmergencyIncidentArg = "incidentId"
+    const val EmergencyModePattern = "emergency_mode/{$EmergencyIncidentArg}"
+
+    fun emergencyMode(incidentId: Long): String {
+        require(incidentId > 0L) { "Emergency incident id must be positive" }
+        return "emergency_mode/$incidentId"
+    }
 }

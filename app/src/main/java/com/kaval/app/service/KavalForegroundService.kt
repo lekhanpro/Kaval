@@ -232,6 +232,7 @@ class KavalForegroundService : Service() {
                 0,
                 Intent(this, MainActivity::class.java).apply {
                     putExtra(MainActivity.EXTRA_OPEN_EMERGENCY, true)
+                    putExtra(MainActivity.EXTRA_INCIDENT_ID, incidentId)
                     flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
