@@ -1,15 +1,22 @@
 package com.kaval.app.presentation
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
-import com.kaval.app.domain.model.EmergencyFlowStage
-import com.kaval.app.domain.model.EscapeAbility
-import com.kaval.app.domain.model.SituationAnalysis
-import com.kaval.app.domain.model.SituationLocation
-import com.kaval.app.domain.model.SituationType
-import com.kaval.app.domain.model.SosAnswers
-import com.kaval.app.domain.model.SpeakingAbility
-import com.kaval.app.domain.model.analyzeSituation
+import com.kaval.app.KavalApplication
+import com.kaval.app.domain.model.AlertDeliveryStatus
+import com.kaval.app.domain.model.EmergencyInput
+import com.kaval.app.domain.model.EmergencyAlert
+import com.kaval.app.domain.model.EmergencyLocation
+import com.kaval.app.domain.model.EmergencyLocationStatus
+import com.kaval.app.domain.model.EmergencySessionState
+import com.kaval.app.domain.model.GuardStateMachine
+import com.kaval.app.domain.model.HazardType
+import com.kaval.app.domain.model.ImmediateNeed
+import com.kaval.app.domain.model.InteractionMode
+import com.kaval.app.domain.model.SafetyAnswer
+import com.kaval.app.domain.model.TriggerMethod
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,182 +27,235 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class EmergencyFlowUiState(
-    val stage: EmergencyFlowStage = EmergencyFlowStage.RESPONSE_CHECK,
+    val session: EmergencySessionState = EmergencySessionState(),
     val responseSeconds: Int = 15,
-    val questionIndex: Int = 0,
-    val questionSeconds: Int = 10,
-    val answers: SosAnswers = SosAnswers(),
-    val analysis: SituationAnalysis? = null,
-    val stealthActive: Boolean = false,
-    val helpCardVisible: Boolean = false,
-    val safeConfirmationVisible: Boolean = false,
-    val guardianAnalysisRevision: Int = 0,
-    val guardianAnalysisSharedRevision: Int = 0,
-    val noResponseEscalationPending: Boolean = false
+    val closureHoldSeconds: Int = 0
 )
 
-class EmergencyFlowViewModel : ViewModel() {
-    private val mutableState = MutableStateFlow(EmergencyFlowUiState())
+class EmergencyFlowViewModel(
+    application: Application,
+    private val savedStateHandle: SavedStateHandle
+) : AndroidViewModel(application) {
+    private val repository = (application as KavalApplication).repository
+    private val mutableState = MutableStateFlow(
+        EmergencyFlowUiState(
+            session = restoreSession() ?: GuardStateMachine.reduce(
+                EmergencySessionState(),
+                EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, now())
+            )
+        )
+    )
     val state: StateFlow<EmergencyFlowUiState> = mutableState.asStateFlow()
-    private var timerJob: Job? = null
+    private var responseTimerJob: Job? = null
+    private var closureHoldJob: Job? = null
+    private var lastPersistedSnapshotKey: String? = null
 
     init {
+        persist(mutableState.value.session)
+        persistSnapshot(mutableState.value.session)
         startResponseTimer()
     }
 
-    fun userResponded() {
-        timerJob?.cancel()
-        mutableState.update {
-            it.copy(
-                stage = EmergencyFlowStage.QUESTIONS,
-                questionIndex = 0,
-                questionSeconds = 10
-            )
+    fun attachIncidentId(incidentId: Long) {
+        if (incidentId > 0L) savedStateHandle[KEY_INCIDENT_ID] = incidentId
+    }
+
+    fun syncFromAppState(appState: KavalUiState, incidentId: Long? = savedStateHandle.get<Long>(KEY_INCIDENT_ID)) {
+        val location = appState.locationState.location
+        val locationStatus = when {
+            appState.locationState.permissionLevel == com.kaval.app.domain.model.LocationPermissionLevel.NONE ->
+                EmergencyLocationStatus.PERMISSION_REQUIRED
+            location == null -> EmergencyLocationStatus.ACQUIRING
+            appState.locationState.status == com.kaval.app.domain.model.LocationStatus.APPROXIMATE ->
+                EmergencyLocationStatus.LOW_ACCURACY
+            else -> EmergencyLocationStatus.CURRENT
         }
-        startQuestionTimer()
-    }
-
-    fun cannotRespond() {
-        timerJob?.cancel()
-        mutableState.update { it.copy(stage = EmergencyFlowStage.CRITICAL) }
-    }
-
-    fun answerLocation(value: SituationLocation) {
-        answerAndAdvance(mutableState.value.answers.copy(location = value))
-    }
-
-    fun answerSituation(value: SituationType) {
-        answerAndAdvance(mutableState.value.answers.copy(situation = value))
-    }
-
-    fun answerSpeaking(value: SpeakingAbility) {
-        answerAndAdvance(mutableState.value.answers.copy(canSpeak = value))
-    }
-
-    fun answerEscape(value: EscapeAbility) {
-        answerAndAdvance(mutableState.value.answers.copy(canEscape = value))
-    }
-
-    fun submitAnswer(answers: SosAnswers) {
-        answerAndAdvance(answers)
-    }
-
-    fun restartAssessment() {
-        timerJob?.cancel()
-        mutableState.update {
-            it.copy(
-                stage = EmergencyFlowStage.QUESTIONS,
-                questionIndex = 0,
-                questionSeconds = 10,
-                answers = SosAnswers(),
-                analysis = null,
-                stealthActive = false
+        dispatch(
+            EmergencyInput.LocationUpdated(
+                EmergencyLocation(
+                    latitude = location?.latitude,
+                    longitude = location?.longitude,
+                    accuracyMeters = location?.accuracyMeters,
+                    capturedAtMillis = location?.timestampMillis,
+                    source = "device",
+                    status = locationStatus,
+                    freshnessMillis = location?.let { now() - it.timestampMillis }
+                ),
+                now()
             )
-        }
-        startQuestionTimer()
-    }
-
-    fun escalateToClassD() {
-        val answers = mutableState.value.answers.copy(
-            situation = SituationType.THREAT_VIOLENCE,
-            canSpeak = SpeakingAbility.CAN_ONLY_TAP,
-            canEscape = EscapeAbility.TRAPPED
         )
-        publishAnalysis(answers)
-    }
 
-    fun setStealth(enabled: Boolean) = mutableState.update { it.copy(stealthActive = enabled) }
-    fun setHelpCardVisible(visible: Boolean) = mutableState.update { it.copy(helpCardVisible = visible) }
-    fun setSafeConfirmationVisible(visible: Boolean) =
-        mutableState.update { it.copy(safeConfirmationVisible = visible) }
-
-    fun markGuardianAnalysisShared(revision: Int) {
-        mutableState.update {
-            if (revision <= it.guardianAnalysisSharedRevision) it
-            else it.copy(guardianAnalysisSharedRevision = revision)
+        val alert = incidentId
+            ?.takeIf { it > 0L }
+            ?.let { id -> appState.alerts.firstOrNull { it.id == id } }
+            ?: appState.alerts.firstOrNull()
+        val smsStatus = when (alert?.smsStatus) {
+            "queued" -> AlertDeliveryStatus.QUEUED
+            "sending" -> AlertDeliveryStatus.SENDING
+            "sent" -> AlertDeliveryStatus.SENT
+            "delivered" -> AlertDeliveryStatus.DELIVERED
+            "failed", "permission_denied", "no_valid_sms_contacts" -> AlertDeliveryStatus.FAILED
+            "demo_blocked" -> AlertDeliveryStatus.NOT_STARTED
+            else -> null
+        }
+        if (smsStatus != null) {
+            dispatch(EmergencyInput.GuardianDeliveryChanged("trusted_contacts", smsStatus, now()))
         }
     }
 
-    fun markNoResponseEscalationShared() {
-        mutableState.update { it.copy(noResponseEscalationPending = false) }
+    fun selectInteraction(mode: InteractionMode) {
+        responseTimerJob?.cancel()
+        dispatch(EmergencyInput.InteractionSelected(mode, now()))
     }
 
-    private fun answerAndAdvance(answers: SosAnswers) {
-        timerJob?.cancel()
-        val current = mutableState.value
-        if (current.questionIndex >= 3) {
-            publishAnalysis(answers)
-        } else {
-            mutableState.update {
-                it.copy(
-                    answers = answers,
-                    questionIndex = it.questionIndex + 1,
-                    questionSeconds = 10
-                )
+    fun selectNeed(need: ImmediateNeed) {
+        dispatch(EmergencyInput.ImmediateNeedSelected(need, now()))
+    }
+
+    fun reportHazard(hazard: HazardType, answer: SafetyAnswer) {
+        dispatch(EmergencyInput.HazardReported(hazard, answer, now()))
+    }
+
+    fun cannotRespondSafely() {
+        responseTimerJob?.cancel()
+        dispatch(EmergencyInput.CannotRespondSafely(now()))
+    }
+
+    fun dangerWorsening() {
+        dispatch(EmergencyInput.DangerWorsening(now()))
+    }
+
+    fun markStabilising() {
+        dispatch(EmergencyInput.StabilisationReached(now()))
+    }
+
+    fun requestSafeHandover() {
+        dispatch(EmergencyInput.SafeHandoverRequested(now()))
+    }
+
+    fun requestClosure() {
+        dispatch(EmergencyInput.ClosureRequested(now()))
+    }
+
+    fun dangerReturned() {
+        dispatch(EmergencyInput.DangerReturned(now()))
+    }
+
+    fun markCallUiOpened() {
+        dispatch(EmergencyInput.EmergencyCallUiOpened(now()))
+    }
+
+    fun startSecureClosureHold(onClosed: () -> Unit) {
+        closureHoldJob?.cancel()
+        closureHoldJob = viewModelScope.launch {
+            for (second in 1..3) {
+                mutableState.update { it.copy(closureHoldSeconds = second) }
+                delay(1_000)
             }
-            startQuestionTimer()
+            dispatch(EmergencyInput.SecureClosureConfirmed(now()))
+            onClosed()
         }
     }
 
-    private fun publishAnalysis(answers: SosAnswers) {
-        timerJob?.cancel()
-        val analysis = analyzeSituation(answers)
+    fun cancelSecureClosureHold() {
+        closureHoldJob?.cancel()
+        mutableState.update { it.copy(closureHoldSeconds = 0) }
+    }
+
+    private fun dispatch(input: EmergencyInput) {
         mutableState.update {
-            it.copy(
-                stage = if (analysis.situationClass.name == "CRITICAL") {
-                    EmergencyFlowStage.CRITICAL
-                } else {
-                    EmergencyFlowStage.SUGGESTIONS
-                },
-                answers = answers,
-                analysis = analysis,
-                guardianAnalysisRevision = it.guardianAnalysisRevision + 1
-            )
+            val reduced = GuardStateMachine.reduce(it.session, input)
+            persist(reduced)
+            persistSnapshot(reduced)
+            it.copy(session = reduced)
         }
     }
 
     private fun startResponseTimer() {
-        timerJob?.cancel()
-        timerJob = viewModelScope.launch {
-            while (isActive && mutableState.value.stage == EmergencyFlowStage.RESPONSE_CHECK) {
+        responseTimerJob?.cancel()
+        responseTimerJob = viewModelScope.launch {
+            while (isActive && mutableState.value.responseSeconds > 0) {
                 delay(1_000)
-                val seconds = mutableState.value.responseSeconds
-                if (seconds <= 1) {
-                    mutableState.update {
-                        it.copy(
-                            responseSeconds = 0,
-                            stage = EmergencyFlowStage.CRITICAL,
-                            noResponseEscalationPending = true
-                        )
-                    }
+                val next = mutableState.value.responseSeconds - 1
+                mutableState.update { it.copy(responseSeconds = next) }
+                if (next == 0 && mutableState.value.session.interactionMode == InteractionMode.UNKNOWN) {
+                    dispatch(EmergencyInput.NoResponseTimeout(now()))
                     break
                 }
-                mutableState.update { it.copy(responseSeconds = seconds - 1) }
             }
         }
     }
 
-    private fun startQuestionTimer() {
-        timerJob?.cancel()
-        timerJob = viewModelScope.launch {
-            while (isActive && mutableState.value.stage == EmergencyFlowStage.QUESTIONS) {
-                delay(1_000)
-                val current = mutableState.value
-                if (current.questionSeconds <= 1) {
-                    if (current.questionIndex >= 3) {
-                        publishAnalysis(current.answers)
-                        break
-                    }
-                    mutableState.update {
-                        it.copy(
-                            questionIndex = it.questionIndex + 1,
-                            questionSeconds = 10
-                        )
-                    }
-                } else {
-                    mutableState.update { it.copy(questionSeconds = current.questionSeconds - 1) }
-                }
-            }
+    private fun persist(session: EmergencySessionState) {
+        savedStateHandle[KEY_SESSION_ID] = session.sessionId
+        savedStateHandle[KEY_LIFECYCLE] = session.lifecycle.name
+        savedStateHandle[KEY_INTERACTION] = session.interactionMode.name
+        savedStateHandle[KEY_RISK] = session.riskLevel.name
+        savedStateHandle[KEY_CREATED_AT] = session.createdAtMillis
+    }
+
+    private fun persistSnapshot(session: EmergencySessionState) {
+        val snapshotKey = listOf(
+            session.sessionId,
+            session.lifecycle.name,
+            session.interactionMode.name,
+            session.immediateNeed?.name.orEmpty(),
+            session.guidanceMode.name,
+            session.currentPromptId.orEmpty(),
+            session.location.status.name,
+            session.communication.guardianAlertStatus.name,
+            session.closureStatus.name
+        ).joinToString("|")
+        if (snapshotKey == lastPersistedSnapshotKey) return
+        lastPersistedSnapshotKey = snapshotKey
+        viewModelScope.launch {
+            repository.saveAlert(
+                EmergencyAlert(
+                    type = "GUARD_STATE",
+                    title = "GUARD ${session.lifecycle.name.lowercase().replace('_', ' ')}",
+                    message = buildString {
+                        appendLine("session=${session.sessionId}")
+                        appendLine("lifecycle=${session.lifecycle.name}")
+                        appendLine("interaction=${session.interactionMode.name}")
+                        appendLine("risk=${session.riskLevel.name}")
+                        appendLine("need=${session.immediateNeed?.name ?: "UNKNOWN"}")
+                        appendLine("guidance=${session.guidanceMode.name}")
+                        appendLine("prompt=${session.currentPromptId ?: "NONE"}")
+                        appendLine("locationStatus=${session.location.status.name}")
+                        appendLine("guardianStatus=${session.communication.guardianAlertStatus.name}")
+                        appendLine("closure=${session.closureStatus.name}")
+                    },
+                    timestamp = session.updatedAtMillis.takeIf { it > 0 } ?: System.currentTimeMillis(),
+                    status = session.lifecycle.name,
+                    locationLabel = session.location.status.name,
+                    contactsNotified = 0,
+                    isDemo = false,
+                    locationStatus = session.location.status.name.lowercase(),
+                    mapsLink = null,
+                    smsStatus = session.communication.guardianAlertStatus.name.lowercase(),
+                    permissionStatus = "not_required"
+                )
+            )
         }
     }
+
+    private fun restoreSession(): EmergencySessionState? {
+        val sessionId = savedStateHandle.get<String>(KEY_SESSION_ID) ?: return null
+        val timestamp = savedStateHandle.get<Long>(KEY_CREATED_AT) ?: now()
+        return GuardStateMachine.reduce(
+            EmergencySessionState(sessionId = sessionId),
+            EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, timestamp)
+        )
+    }
+
+    companion object {
+        private const val KEY_INCIDENT_ID = "incident_id"
+        private const val KEY_SESSION_ID = "guard_session_id"
+        private const val KEY_LIFECYCLE = "guard_lifecycle"
+        private const val KEY_INTERACTION = "guard_interaction"
+        private const val KEY_RISK = "guard_risk"
+        private const val KEY_CREATED_AT = "guard_created_at"
+    }
 }
+
+private fun now(): Long = System.currentTimeMillis()

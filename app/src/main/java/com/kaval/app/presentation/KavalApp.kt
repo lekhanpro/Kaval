@@ -31,10 +31,12 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.kaval.app.core.components.BottomNavItems
 import com.kaval.app.core.components.GlobalSOSButton
 import com.kaval.app.core.components.KavalBottomNavBar
@@ -70,7 +72,7 @@ import com.kaval.app.service.KavalForegroundService
 fun KavalApp(
     viewModel: AppViewModel = viewModel(),
     sosViewModel: SosViewModel = viewModel(),
-    openEmergencyMode: Boolean = false,
+    openEmergencyIncidentId: Long? = null,
     onEmergencyIntentConsumed: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -147,22 +149,24 @@ fun KavalApp(
         }
     }
 
-    fun enterEmergencyMode() {
-        navController.navigate(KavalRoutes.EmergencyMode) {
+    fun enterEmergencyMode(incidentId: Long) {
+        if (incidentId <= 0L) return
+        navController.navigate(KavalRoutes.emergencyMode(incidentId)) {
             popUpTo(KavalRoutes.Home)
         }
     }
 
-    LaunchedEffect(openEmergencyMode) {
-        if (openEmergencyMode) {
-            enterEmergencyMode()
+    LaunchedEffect(openEmergencyIncidentId) {
+        val incidentId = openEmergencyIncidentId
+        if (incidentId != null && incidentId > 0L) {
+            enterEmergencyMode(incidentId)
             onEmergencyIntentConsumed()
         }
     }
 
     fun triggerSos(smsPermissionGranted: Boolean, audioPermissionGranted: Boolean) {
-        sosViewModel.trigger(state, smsPermissionGranted, audioPermissionGranted) {
-            enterEmergencyMode()
+        sosViewModel.trigger(state, smsPermissionGranted, audioPermissionGranted) { incidentId ->
+            enterEmergencyMode(incidentId)
         }
     }
 
@@ -407,8 +411,13 @@ fun KavalApp(
                         onTriggered = { triggerEmergencyFlow() }
                     )
                 }
-                composable(KavalRoutes.EmergencyMode) {
+                composable(
+                    route = KavalRoutes.EmergencyModePattern,
+                    arguments = listOf(navArgument(KavalRoutes.EmergencyIncidentArg) { type = NavType.LongType })
+                ) { backStackEntry ->
+                    val incidentId = backStackEntry.arguments?.getLong(KavalRoutes.EmergencyIncidentArg) ?: -1L
                     EmergencyFlowScreen(
+                        incidentId = incidentId,
                         state = state,
                         onGuardianUpdate = { type, message ->
                             sosViewModel.sendGuardianUpdate(state, type, message)

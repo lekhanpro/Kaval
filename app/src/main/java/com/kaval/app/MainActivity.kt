@@ -9,16 +9,16 @@ import androidx.compose.runtime.mutableStateOf
 import com.kaval.app.presentation.KavalApp
 
 class MainActivity : ComponentActivity() {
-    private val openEmergency = mutableStateOf(false)
+    private val openEmergencyIncidentId = mutableStateOf<Long?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        openEmergency.value = intent?.getBooleanExtra(EXTRA_OPEN_EMERGENCY, false) == true
+        openEmergencyIncidentId.value = requestedEmergencyIncidentId(intent)
         enableEdgeToEdge()
         setContent {
             KavalApp(
-                openEmergencyMode = openEmergency.value,
-                onEmergencyIntentConsumed = { openEmergency.value = false }
+                openEmergencyIncidentId = openEmergencyIncidentId.value,
+                onEmergencyIntentConsumed = { openEmergencyIncidentId.value = null }
             )
         }
     }
@@ -26,12 +26,16 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_OPEN_EMERGENCY, false)) {
-            openEmergency.value = true
-        }
+        openEmergencyIncidentId.value = requestedEmergencyIncidentId(intent)
+    }
+
+    private fun requestedEmergencyIncidentId(intent: Intent?): Long? {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_EMERGENCY, false) != true) return null
+        return intent.getLongExtra(EXTRA_INCIDENT_ID, -1L).takeIf { it > 0L }
     }
 
     companion object {
         const val EXTRA_OPEN_EMERGENCY = "open_emergency"
+        const val EXTRA_INCIDENT_ID = "incident_id"
     }
 }

@@ -31,9 +31,8 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
         state: KavalUiState,
         smsPermissionGranted: Boolean,
         audioPermissionGranted: Boolean,
-        onEmergencyReady: () -> Unit
+        onEmergencyReady: (Long) -> Unit
     ) = viewModelScope.launch {
-        onEmergencyReady()
         val latestLocationState = locationTracker.state.value
         val location = latestLocationState.location
         val contacts = state.contacts
@@ -81,6 +80,7 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
                 errorReason = errorReason
             )
         )
+        onEmergencyReady(incidentId)
 
         coroutineScope {
             launch {
