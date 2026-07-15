@@ -144,6 +144,40 @@ enum class AlertDeliveryStatus {
     RETRYING
 }
 
+enum class DeliveryChannel {
+    SMS,
+    PHONE_CALL_REQUEST
+}
+
+enum class DeliveryFailureReason {
+    UNKNOWN,
+    PERMISSION_DENIED,
+    NO_VALID_CONTACT,
+    TEMPORARY_FAILURE,
+    PERMANENT_FAILURE,
+    UNSUPPORTED_DELIVERY_RECEIPT
+}
+
+enum class GuardianAcknowledgementStatus {
+    NOT_ACKNOWLEDGED,
+    ACKNOWLEDGED
+}
+
+enum class GuardianAggregateState {
+    NOT_STARTED,
+    PENDING,
+    PARTIAL,
+    SENT,
+    DELIVERED,
+    ACKNOWLEDGED,
+    ALL_FAILED
+}
+
+enum class UserSafetyState {
+    UNKNOWN,
+    USER_CONFIRMED_SAFE
+}
+
 enum class EmergencyServiceContactStatus {
     NOT_CONTACTED,
     CALL_UI_OPENED,
@@ -366,12 +400,22 @@ fun mayAskAboutInferredFact(
 data class GuardianDelivery(
     val guardianId: String,
     val status: AlertDeliveryStatus,
-    val updatedAtMillis: Long
+    val updatedAtMillis: Long,
+    val channel: DeliveryChannel = DeliveryChannel.SMS,
+    val incidentId: Long? = null,
+    val failureReason: DeliveryFailureReason? = null,
+    val retryCount: Int = 0,
+    val acknowledgementStatus: GuardianAcknowledgementStatus =
+        GuardianAcknowledgementStatus.NOT_ACKNOWLEDGED,
+    val acknowledgedAtMillis: Long? = null,
+    val guardianResponse: String? = null
 )
 
 data class CommunicationState(
     val guardianAlertStatus: AlertDeliveryStatus = AlertDeliveryStatus.NOT_STARTED,
     val guardianDeliveries: Map<String, GuardianDelivery> = emptyMap(),
+    val guardianAggregateState: GuardianAggregateState = GuardianAggregateState.NOT_STARTED,
+    val userSafetyState: UserSafetyState = UserSafetyState.UNKNOWN,
     val emergencyServiceContactStatus: EmergencyServiceContactStatus =
         EmergencyServiceContactStatus.NOT_CONTACTED
 )
@@ -445,12 +489,19 @@ sealed interface EmergencyInput {
     data class GuardianDeliveryChanged(
         val guardianId: String,
         val status: AlertDeliveryStatus,
-        val timestamp: Long
+        val timestamp: Long,
+        val channel: DeliveryChannel = DeliveryChannel.SMS,
+        val incidentId: Long? = null,
+        val failureReason: DeliveryFailureReason? = null,
+        val retryCount: Int? = null
     ) : EmergencyInput
 
     data class GuardianAcknowledged(
         val guardianId: String,
-        val timestamp: Long
+        val timestamp: Long,
+        val channel: DeliveryChannel = DeliveryChannel.SMS,
+        val incidentId: Long? = null,
+        val response: String? = null
     ) : EmergencyInput
 
     data class ConnectivityChanged(
@@ -661,30 +712,23 @@ object GuardStateMachine {
         )
 
         is EmergencyInput.GuardianDeliveryChanged -> {
-            val delivery = GuardianDelivery(input.guardianId, input.status, input.timestamp)
-            val deliveries = state.communication.guardianDeliveries + (input.guardianId to delivery)
+            val deliveryKey = deliveryKey(input.guardianId, input.channel)
+            val existing = state.communication.guardianDeliveries[deliveryKey]
+            val updated = applyDeliveryEvent(existing, input)
+            val deliveries = state.communication.guardianDeliveries + (deliveryKey to updated)
             state.copy(
-                communication = state.communication.copy(
-                    guardianAlertStatus = aggregateGuardianStatus(deliveries.values.map { it.status }),
-                    guardianDeliveries = deliveries
-                ),
+                communication = state.communication.withGuardianDeliveries(deliveries),
                 updatedAtMillis = input.timestamp
             )
         }
 
         is EmergencyInput.GuardianAcknowledged -> {
-            val existing = state.communication.guardianDeliveries[input.guardianId]
-            val delivery = GuardianDelivery(
-                guardianId = input.guardianId,
-                status = AlertDeliveryStatus.ACKNOWLEDGED,
-                updatedAtMillis = input.timestamp
-            )
+            val deliveryKey = deliveryKey(input.guardianId, input.channel)
+            val existing = state.communication.guardianDeliveries[deliveryKey]
+            val updated = applyAcknowledgementEvent(existing, input)
+            val deliveries = state.communication.guardianDeliveries + (deliveryKey to updated)
             state.copy(
-                communication = state.communication.copy(
-                    guardianAlertStatus = AlertDeliveryStatus.ACKNOWLEDGED,
-                    guardianDeliveries = state.communication.guardianDeliveries +
-                        (input.guardianId to (existing?.copy(status = AlertDeliveryStatus.ACKNOWLEDGED) ?: delivery))
-                ),
+                communication = state.communication.withGuardianDeliveries(deliveries),
                 updatedAtMillis = input.timestamp
             )
         }
@@ -827,17 +871,140 @@ object GuardStateMachine {
         }
     }
 
-    private fun aggregateGuardianStatus(statuses: Collection<AlertDeliveryStatus>): AlertDeliveryStatus {
-        if (statuses.isEmpty()) return AlertDeliveryStatus.NOT_STARTED
-        return when {
-            statuses.any { it == AlertDeliveryStatus.ACKNOWLEDGED } -> AlertDeliveryStatus.ACKNOWLEDGED
-            statuses.any { it == AlertDeliveryStatus.DELIVERED } -> AlertDeliveryStatus.DELIVERED
-            statuses.any { it == AlertDeliveryStatus.SENT } -> AlertDeliveryStatus.SENT
-            statuses.any { it == AlertDeliveryStatus.SENDING } -> AlertDeliveryStatus.SENDING
-            statuses.any { it == AlertDeliveryStatus.RETRYING } -> AlertDeliveryStatus.RETRYING
-            statuses.all { it == AlertDeliveryStatus.FAILED } -> AlertDeliveryStatus.FAILED
-            else -> AlertDeliveryStatus.QUEUED
+    private fun deliveryKey(guardianId: String, channel: DeliveryChannel): String =
+        "$guardianId:${channel.name}"
+
+    private fun applyDeliveryEvent(
+        existing: GuardianDelivery?,
+        input: EmergencyInput.GuardianDeliveryChanged
+    ): GuardianDelivery {
+        if (existing != null && !sameIncident(existing.incidentId, input.incidentId)) return existing
+        if (existing != null && input.timestamp < existing.updatedAtMillis) return existing
+
+        val truthfulStatus = truthfulDeliveryStatus(input.status, input.channel)
+        val retryCount = when {
+            input.retryCount != null -> input.retryCount
+            truthfulStatus == AlertDeliveryStatus.RETRYING -> (existing?.retryCount ?: 0) + 1
+            else -> existing?.retryCount ?: 0
         }
+        val failureReason = when {
+            input.status == AlertDeliveryStatus.DELIVERED &&
+                !supportsDeliveryReceipt(input.channel) -> DeliveryFailureReason.UNSUPPORTED_DELIVERY_RECEIPT
+            truthfulStatus == AlertDeliveryStatus.FAILED -> input.failureReason ?: DeliveryFailureReason.UNKNOWN
+            truthfulStatus == AlertDeliveryStatus.SENT ||
+                truthfulStatus == AlertDeliveryStatus.DELIVERED -> null
+            else -> input.failureReason ?: existing?.failureReason
+        }
+
+        return GuardianDelivery(
+            guardianId = input.guardianId,
+            status = truthfulStatus,
+            updatedAtMillis = input.timestamp,
+            channel = input.channel,
+            incidentId = input.incidentId ?: existing?.incidentId,
+            failureReason = failureReason,
+            retryCount = retryCount,
+            acknowledgementStatus = existing?.acknowledgementStatus
+                ?: GuardianAcknowledgementStatus.NOT_ACKNOWLEDGED,
+            acknowledgedAtMillis = existing?.acknowledgedAtMillis,
+            guardianResponse = existing?.guardianResponse
+        )
+    }
+
+    private fun applyAcknowledgementEvent(
+        existing: GuardianDelivery?,
+        input: EmergencyInput.GuardianAcknowledged
+    ): GuardianDelivery {
+        if (existing != null && !sameIncident(existing.incidentId, input.incidentId)) return existing
+        val existingAckAt = existing?.acknowledgedAtMillis
+        if (existingAckAt != null && input.timestamp < existingAckAt) return existing
+
+        return GuardianDelivery(
+            guardianId = input.guardianId,
+            status = existing?.status ?: AlertDeliveryStatus.NOT_STARTED,
+            updatedAtMillis = maxOf(existing?.updatedAtMillis ?: input.timestamp, input.timestamp),
+            channel = input.channel,
+            incidentId = input.incidentId ?: existing?.incidentId,
+            failureReason = existing?.failureReason,
+            retryCount = existing?.retryCount ?: 0,
+            acknowledgementStatus = GuardianAcknowledgementStatus.ACKNOWLEDGED,
+            acknowledgedAtMillis = input.timestamp,
+            guardianResponse = input.response ?: existing?.guardianResponse
+        )
+    }
+
+    private fun sameIncident(existingIncidentId: Long?, incomingIncidentId: Long?): Boolean =
+        existingIncidentId == null || incomingIncidentId == null || existingIncidentId == incomingIncidentId
+
+    private fun supportsDeliveryReceipt(channel: DeliveryChannel): Boolean = when (channel) {
+        DeliveryChannel.SMS -> true
+        DeliveryChannel.PHONE_CALL_REQUEST -> false
+    }
+
+    private fun truthfulDeliveryStatus(
+        status: AlertDeliveryStatus,
+        channel: DeliveryChannel
+    ): AlertDeliveryStatus = when {
+        status == AlertDeliveryStatus.ACKNOWLEDGED -> AlertDeliveryStatus.SENT
+        status == AlertDeliveryStatus.DELIVERED && !supportsDeliveryReceipt(channel) -> AlertDeliveryStatus.SENT
+        else -> status
+    }
+
+    private fun CommunicationState.withGuardianDeliveries(
+        deliveries: Map<String, GuardianDelivery>
+    ): CommunicationState {
+        val aggregate = aggregateGuardianState(deliveries.values)
+        return copy(
+            guardianDeliveries = deliveries,
+            guardianAggregateState = aggregate,
+            guardianAlertStatus = aggregateLegacyAlertStatus(deliveries.values, aggregate)
+        )
+    }
+
+    private fun aggregateGuardianState(deliveries: Collection<GuardianDelivery>): GuardianAggregateState {
+        if (deliveries.any { it.acknowledgementStatus == GuardianAcknowledgementStatus.ACKNOWLEDGED }) {
+            return GuardianAggregateState.ACKNOWLEDGED
+        }
+        if (deliveries.isEmpty() || deliveries.all { it.status == AlertDeliveryStatus.NOT_STARTED }) {
+            return GuardianAggregateState.NOT_STARTED
+        }
+        if (deliveries.all { it.status == AlertDeliveryStatus.FAILED }) {
+            return GuardianAggregateState.ALL_FAILED
+        }
+        val pendingStatuses = setOf(
+            AlertDeliveryStatus.QUEUED,
+            AlertDeliveryStatus.SENDING,
+            AlertDeliveryStatus.RETRYING
+        )
+        if (deliveries.all { it.status in pendingStatuses }) {
+            return GuardianAggregateState.PENDING
+        }
+        val hasTerminalFailure = deliveries.any { it.status == AlertDeliveryStatus.FAILED }
+        val hasPending = deliveries.any { it.status in pendingStatuses }
+        val hasDelivered = deliveries.any { it.status == AlertDeliveryStatus.DELIVERED }
+        val hasSent = deliveries.any { it.status == AlertDeliveryStatus.SENT }
+        val hasReached = hasDelivered || hasSent
+        return when {
+            hasTerminalFailure && hasPending -> GuardianAggregateState.PARTIAL
+            hasReached && (hasTerminalFailure || hasPending) -> GuardianAggregateState.PARTIAL
+            hasDelivered -> GuardianAggregateState.DELIVERED
+            hasSent -> GuardianAggregateState.SENT
+            else -> GuardianAggregateState.PENDING
+        }
+    }
+
+    private fun aggregateLegacyAlertStatus(
+        deliveries: Collection<GuardianDelivery>,
+        aggregate: GuardianAggregateState
+    ): AlertDeliveryStatus = when {
+        aggregate == GuardianAggregateState.ACKNOWLEDGED -> AlertDeliveryStatus.ACKNOWLEDGED
+        aggregate == GuardianAggregateState.ALL_FAILED -> AlertDeliveryStatus.FAILED
+        aggregate == GuardianAggregateState.NOT_STARTED -> AlertDeliveryStatus.NOT_STARTED
+        deliveries.any { it.status == AlertDeliveryStatus.DELIVERED } -> AlertDeliveryStatus.DELIVERED
+        deliveries.any { it.status == AlertDeliveryStatus.SENT } -> AlertDeliveryStatus.SENT
+        deliveries.any { it.status == AlertDeliveryStatus.SENDING } -> AlertDeliveryStatus.SENDING
+        deliveries.any { it.status == AlertDeliveryStatus.RETRYING } -> AlertDeliveryStatus.RETRYING
+        else -> AlertDeliveryStatus.QUEUED
     }
 
     const val INITIAL_INTERACTION_TIMEOUT_MS: Long = 15_000L

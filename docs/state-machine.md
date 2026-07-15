@@ -88,3 +88,57 @@ Freshness and confidence are independent. High-confidence evidence can be stale,
 - the answer can affect at least one documented behaviour, such as next action, route or state transition, button set, guardian payload, responder payload, or escalation decision.
 
 Unreliable evidence alone is not enough to ask a question. Behavioural impact alone is not enough when evidence is reliable.
+
+## Communication, Delivery And Acknowledgement
+
+Communication capability, guardian delivery, guardian acknowledgement, emergency-service contact, and user safety are independent axes.
+
+- `ConnectivityStatus` describes device communication conditions only. It does not prove that any guardian was contacted.
+- `GuardianDelivery` describes one guardian, one channel, and one delivery path. It records guardian identity, channel, delivery status, timestamp, optional incident id, retry count, failure reason, and separate acknowledgement fields.
+- `GuardianAcknowledgementStatus` is separate from transport delivery. `SENT` does not mean `DELIVERED`; `DELIVERED` does not mean `ACKNOWLEDGED`; `ACKNOWLEDGED` does not mean the user is safe.
+- `UserSafetyState` remains `UNKNOWN` unless a separate authorized safety transition explicitly changes it.
+- `EmergencyServiceContactStatus.CALL_UI_OPENED` means the app opened or requested the phone-call surface. It does not prove that a call connected or that an emergency service responded.
+
+Supported delivery statuses are:
+
+- `NOT_STARTED`
+- `QUEUED`
+- `SENDING`
+- `SENT`
+- `DELIVERED`
+- `FAILED`
+- `RETRYING`
+
+`AlertDeliveryStatus.ACKNOWLEDGED` is retained for compatibility with older callers, but new domain logic stores guardian acknowledgement separately. A delivery event carrying `ACKNOWLEDGED` is treated as transport `SENT` and does not create acknowledgement evidence.
+
+Allowed delivery progression is intentionally conservative:
+
+- `NOT_STARTED -> QUEUED`
+- `QUEUED -> SENDING`
+- `SENDING -> SENT`
+- temporary failure may move to `FAILED`, then `RETRYING`
+- retry can later become `SENT` or `DELIVERED` when the channel provides that evidence
+
+`SENT` never automatically becomes `DELIVERED` or `ACKNOWLEDGED`. `DELIVERED` never automatically becomes `ACKNOWLEDGED`.
+
+Only channels with measurable delivery receipts may produce `DELIVERED`. SMS may produce `DELIVERED` when the platform/carrier callback supplies it. `PHONE_CALL_REQUEST` cannot produce truthful delivery confirmation; an unsupported `DELIVERED` event is preserved only as the highest truthful transport status, `SENT`, with `UNSUPPORTED_DELIVERY_RECEIPT` recorded.
+
+Aggregate guardian state is derived from per-guardian records:
+
+- no records, or all `NOT_STARTED`: `NOT_STARTED`
+- all `QUEUED`, `SENDING`, or `RETRYING`: `PENDING`
+- any acknowledged guardian: `ACKNOWLEDGED`
+- every guardian failed and no retry is active: `ALL_FAILED`
+- mixed reached, failed, or pending records: `PARTIAL`
+- all reached without acknowledgement: `SENT` or `DELIVERED` based on the strongest supported transport evidence
+
+Duplicate and stale event policy:
+
+- delivery records are keyed by guardian identity and channel
+- events for a different incident do not update an existing incident-specific record
+- older delivery events cannot overwrite newer delivery state
+- duplicate delivery events update the same record, not a new record
+- older acknowledgements cannot overwrite newer accepted acknowledgements
+- acknowledgement events update only the matching guardian and channel
+
+Delivery evidence must not silently change risk level, interaction mode, passive-mode reason, location evidence, inferred facts, escalation state, speaking ability, user safety, or emergency lifecycle.
