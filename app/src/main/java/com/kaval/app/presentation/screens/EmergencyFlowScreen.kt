@@ -644,6 +644,7 @@ private fun locationStatusLabel(status: EmergencyLocationStatus, incidentLabel: 
     EmergencyLocationStatus.STALE -> "Stale"
     EmergencyLocationStatus.UNAVAILABLE -> "Unavailable"
     EmergencyLocationStatus.PERMISSION_REQUIRED -> "Permission required"
+    EmergencyLocationStatus.CONTRADICTORY -> "Conflicting"
 }
 
 private fun emergencyServiceLabel(session: EmergencySessionState): String =

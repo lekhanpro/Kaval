@@ -95,7 +95,42 @@ enum class EmergencyLocationStatus {
     LOW_ACCURACY,
     STALE,
     UNAVAILABLE,
-    PERMISSION_REQUIRED
+    PERMISSION_REQUIRED,
+    CONTRADICTORY
+}
+
+enum class LocationEvidenceSource {
+    DEVICE_GPS,
+    DEVICE_NETWORK,
+    DEVICE_FUSED,
+    CACHED_LAST_KNOWN,
+    USER_REPORTED,
+    UNKNOWN
+}
+
+enum class EvidenceCondition {
+    RELIABLE,
+    UNAVAILABLE,
+    STALE,
+    LOW_CONFIDENCE,
+    CONTRADICTORY,
+    INVALID
+}
+
+enum class EvidenceConfidence {
+    HIGH,
+    MEDIUM,
+    LOW,
+    UNKNOWN
+}
+
+enum class BehaviourImpact {
+    NEXT_EMERGENCY_ACTION,
+    ROUTE_OR_STATE_TRANSITION,
+    AVAILABLE_BUTTON_SET,
+    GUARDIAN_PAYLOAD,
+    RESPONDER_PAYLOAD,
+    ESCALATION_DECISION
 }
 
 enum class AlertDeliveryStatus {
@@ -153,8 +188,180 @@ data class EmergencyLocation(
     val capturedAtMillis: Long? = null,
     val source: String = "device",
     val status: EmergencyLocationStatus = EmergencyLocationStatus.UNKNOWN,
-    val freshnessMillis: Long? = null
-)
+    val freshnessMillis: Long? = null,
+    val evidenceSource: LocationEvidenceSource = LocationEvidenceSource.UNKNOWN,
+    val isLastKnown: Boolean = false,
+    val condition: EvidenceCondition = EvidenceCondition.UNAVAILABLE
+) {
+    val hasCoordinates: Boolean
+        get() = latitude != null && longitude != null
+
+    fun ageMillis(nowMillis: Long): Long? =
+        capturedAtMillis?.let { (nowMillis - it).coerceAtLeast(0L) }
+
+    fun isStale(nowMillis: Long, policy: EvidencePolicy = EvidencePolicy.Default): Boolean =
+        ageMillis(nowMillis)?.let { it > policy.locationFreshnessThresholdMillis } ?: false
+
+    companion object {
+        fun unavailable(
+            source: LocationEvidenceSource = LocationEvidenceSource.UNKNOWN,
+            status: EmergencyLocationStatus = EmergencyLocationStatus.UNAVAILABLE
+        ): EmergencyLocation = EmergencyLocation(
+            latitude = null,
+            longitude = null,
+            accuracyMeters = null,
+            capturedAtMillis = null,
+            source = source.name.lowercase(),
+            status = status,
+            evidenceSource = source,
+            condition = EvidenceCondition.UNAVAILABLE
+        )
+
+        fun observed(
+            latitude: Double,
+            longitude: Double,
+            accuracyMeters: Float?,
+            capturedAtMillis: Long,
+            source: LocationEvidenceSource,
+            isLastKnown: Boolean = false,
+            nowMillis: Long,
+            policy: EvidencePolicy = EvidencePolicy.Default
+        ): EmergencyLocation {
+            require(latitude in -90.0..90.0) { "Latitude must be within -90..90" }
+            require(longitude in -180.0..180.0) { "Longitude must be within -180..180" }
+            require(accuracyMeters == null || accuracyMeters >= 0f) { "Accuracy must be non-negative when supplied" }
+            val condition = deriveCondition(
+                capturedAtMillis = capturedAtMillis,
+                accuracyMeters = accuracyMeters,
+                isContradictory = false,
+                nowMillis = nowMillis,
+                policy = policy
+            )
+            return EmergencyLocation(
+                latitude = latitude,
+                longitude = longitude,
+                accuracyMeters = accuracyMeters,
+                capturedAtMillis = capturedAtMillis,
+                source = source.name.lowercase(),
+                status = deriveStatus(condition, isLastKnown),
+                freshnessMillis = (nowMillis - capturedAtMillis).coerceAtLeast(0L),
+                evidenceSource = source,
+                isLastKnown = isLastKnown,
+                condition = condition
+            )
+        }
+
+        fun contradictory(
+            capturedAtMillis: Long?,
+            nowMillis: Long,
+            source: LocationEvidenceSource = LocationEvidenceSource.UNKNOWN
+        ): EmergencyLocation = EmergencyLocation(
+            capturedAtMillis = capturedAtMillis,
+            source = source.name.lowercase(),
+            status = EmergencyLocationStatus.CONTRADICTORY,
+            freshnessMillis = capturedAtMillis?.let { (nowMillis - it).coerceAtLeast(0L) },
+            evidenceSource = source,
+            condition = EvidenceCondition.CONTRADICTORY
+        )
+
+        fun deriveStatus(condition: EvidenceCondition, isLastKnown: Boolean): EmergencyLocationStatus = when {
+            condition == EvidenceCondition.CONTRADICTORY -> EmergencyLocationStatus.CONTRADICTORY
+            condition == EvidenceCondition.UNAVAILABLE -> EmergencyLocationStatus.UNAVAILABLE
+            condition == EvidenceCondition.STALE -> EmergencyLocationStatus.STALE
+            condition == EvidenceCondition.LOW_CONFIDENCE -> EmergencyLocationStatus.LOW_ACCURACY
+            isLastKnown -> EmergencyLocationStatus.LAST_KNOWN
+            else -> EmergencyLocationStatus.CURRENT
+        }
+    }
+}
+
+data class EvidencePolicy(
+    val locationFreshnessThresholdMillis: Long,
+    val acceptableAccuracyMeters: Float,
+    val factFreshnessThresholdMillis: Long,
+    val minimumConfidence: EvidenceConfidence
+) {
+    companion object {
+        val Default = EvidencePolicy(
+            locationFreshnessThresholdMillis = 120_000L,
+            acceptableAccuracyMeters = 50f,
+            factFreshnessThresholdMillis = 60_000L,
+            minimumConfidence = EvidenceConfidence.MEDIUM
+        )
+    }
+}
+
+fun deriveCondition(
+    capturedAtMillis: Long?,
+    accuracyMeters: Float?,
+    isContradictory: Boolean,
+    nowMillis: Long,
+    policy: EvidencePolicy = EvidencePolicy.Default
+): EvidenceCondition = when {
+    isContradictory -> EvidenceCondition.CONTRADICTORY
+    capturedAtMillis == null -> EvidenceCondition.UNAVAILABLE
+    nowMillis - capturedAtMillis > policy.locationFreshnessThresholdMillis -> EvidenceCondition.STALE
+    accuracyMeters != null && accuracyMeters > policy.acceptableAccuracyMeters -> EvidenceCondition.LOW_CONFIDENCE
+    else -> EvidenceCondition.RELIABLE
+}
+
+data class InferredFact<T>(
+    val value: T? = null,
+    val observedAtMillis: Long? = null,
+    val source: LocationEvidenceSource = LocationEvidenceSource.UNKNOWN,
+    val confidence: EvidenceConfidence = EvidenceConfidence.UNKNOWN,
+    val condition: EvidenceCondition = EvidenceCondition.UNAVAILABLE
+) {
+    val hasValue: Boolean
+        get() = value != null
+
+    fun ageMillis(nowMillis: Long): Long? =
+        observedAtMillis?.let { (nowMillis - it).coerceAtLeast(0L) }
+
+    fun conditionAt(nowMillis: Long, policy: EvidencePolicy = EvidencePolicy.Default): EvidenceCondition {
+        if (condition in setOf(EvidenceCondition.UNAVAILABLE, EvidenceCondition.CONTRADICTORY, EvidenceCondition.INVALID)) {
+            return condition
+        }
+        val observedAt = observedAtMillis ?: return EvidenceCondition.UNAVAILABLE
+        if (nowMillis - observedAt > policy.factFreshnessThresholdMillis) return EvidenceCondition.STALE
+        if (confidence.ordinal > policy.minimumConfidence.ordinal) return EvidenceCondition.LOW_CONFIDENCE
+        return EvidenceCondition.RELIABLE
+    }
+
+    companion object {
+        fun <T> observed(
+            value: T,
+            observedAtMillis: Long,
+            source: LocationEvidenceSource,
+            confidence: EvidenceConfidence
+        ): InferredFact<T> = InferredFact(
+            value = value,
+            observedAtMillis = observedAtMillis,
+            source = source,
+            confidence = confidence,
+            condition = EvidenceCondition.RELIABLE
+        )
+
+        fun <T> unavailable(source: LocationEvidenceSource = LocationEvidenceSource.UNKNOWN): InferredFact<T> =
+            InferredFact(source = source, condition = EvidenceCondition.UNAVAILABLE)
+
+        fun <T> contradictory(observedAtMillis: Long?, source: LocationEvidenceSource): InferredFact<T> =
+            InferredFact(observedAtMillis = observedAtMillis, source = source, condition = EvidenceCondition.CONTRADICTORY)
+    }
+}
+
+fun mayAskAboutInferredFact(
+    evidenceCondition: EvidenceCondition,
+    possibleBehaviourImpacts: Set<BehaviourImpact>
+): Boolean {
+    val evidenceNeedsUserInput = evidenceCondition in setOf(
+        EvidenceCondition.UNAVAILABLE,
+        EvidenceCondition.STALE,
+        EvidenceCondition.LOW_CONFIDENCE,
+        EvidenceCondition.CONTRADICTORY
+    )
+    return evidenceNeedsUserInput && possibleBehaviourImpacts.isNotEmpty()
+}
 
 data class GuardianDelivery(
     val guardianId: String,
