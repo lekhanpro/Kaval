@@ -142,3 +142,102 @@ Duplicate and stale event policy:
 - acknowledgement events update only the matching guardian and channel
 
 Delivery evidence must not silently change risk level, interaction mode, passive-mode reason, location evidence, inferred facts, escalation state, speaking ability, user safety, or emergency lifecycle.
+
+## Reducer Authority
+
+`GuardStateMachine` is the central authority for durable emergency-session changes. Orchestration layers may perform side effects, collect measured results, and submit typed `EmergencyInput` events, but durable axes must change through the reducer.
+
+The reducer boundary is pure:
+
+- no Android context;
+- no repositories or Room writes;
+- no SMS, backend, GPS, foreground-service or timer side effects;
+- no navigation;
+- no system-clock reads.
+
+Inputs carry all timestamps and evidence needed for deterministic decisions. `reduceWithResult(...)` returns either `TransitionResult.Applied` or `TransitionResult.Rejected`. A rejected transition preserves the previous immutable state and exposes a typed `TransitionRejectionReason`. `reduce(...)` remains as a compatibility wrapper for existing tests and legacy callers.
+
+Allowed direct-mutation exceptions:
+
+- initial reconstruction from persistence or `SavedStateHandle`;
+- DTO serialization/deserialization and persistence mapping;
+- immutable test-fixture construction;
+- strictly derived UI projection such as countdown seconds or formatting.
+
+## Initial SOS Risk
+
+`SosTriggered` and `AutoProtectionStarted` establish the approved initial risk: `HIGH`.
+
+A default `EmergencySessionState` is not an active SOS session. Its default `SUPPORT` risk is only an idle baseline; the trigger transition, not the data-class default, creates the active emergency risk.
+
+## Risk Evidence
+
+Risk may increase when current emergency facts indicate worsening conditions:
+
+- `DangerWorsening` raises risk to `CRITICAL`;
+- `CannotRespondSafely` raises risk to `CRITICAL`;
+- relevant immediate needs may raise risk;
+- unresolved or unsafe hazard reports may raise risk to `CRITICAL`.
+
+Risk reduction requires typed positive evidence:
+
+- `USER_CONFIRMED_SEPARATION_FROM_DANGER`;
+- `REPORTED_HAZARD_RESOLVED`;
+- `VERIFIED_HANDOVER_COMPLETED`;
+- `USER_CONFIRMED_SAFE_THROUGH_SECURE_CLOSURE`.
+
+The following cannot reduce risk:
+
+- user silence;
+- interaction timeout;
+- entering `SILENT_PASSIVE`;
+- becoming `UNRESPONSIVE`;
+- message queued, sent or delivered;
+- guardian acknowledgement alone;
+- opening a dialer;
+- location becoming unavailable;
+- network becoming available;
+- absence of new danger evidence.
+
+`CRITICAL -> HIGH` is a risk reduction and still requires accepted positive evidence.
+
+## Secure Closure
+
+`ClosureRequested` records closure intent and moves the session to `CLOSURE_PENDING`; it does not close the emergency.
+
+`SecureClosureConfirmed` closes the emergency only from `CLOSURE_PENDING` and only with accepted closure evidence:
+
+- `USER_CONFIRMED_SAFE_THROUGH_SECURE_CLOSURE`;
+- `VERIFIED_HANDOVER_COMPLETED`.
+
+Guardian acknowledgement, SMS delivery, dialer opening, silence, location loss or recovered communication cannot close the session.
+
+## Lifecycle Transition Matrix
+
+| Current lifecycle | Event | Evidence requirement | Next lifecycle | Risk effect | Other axes affected | Rejection reason |
+|---|---|---|---|---|---|---|
+| `IDLE` | `SosTriggered` | trigger timestamp | `AUTO_PROTECTION` | `HIGH` | trigger, location acquiring, guardian queued, prompt time | none |
+| `IDLE` | `AutoProtectionStarted` | supplied timestamp | `AUTO_PROTECTION` | `HIGH` | trigger, location acquiring, guardian queued, prompt time | none |
+| non-`IDLE` | `SosTriggered` / `AutoProtectionStarted` | none accepted | unchanged | unchanged | none | `DUPLICATE_SESSION_TRIGGER` |
+| any non-closed | `InteractionSelected` | selected mode | `ACTIVE` | unchanged | interaction mode, passive reason, prompt | none |
+| any non-closed | `NoResponseTimeout` before deadline | supplied time | unchanged | unchanged | updated time only | none |
+| any non-closed | `NoResponseTimeout` at first deadline from `UNKNOWN` | supplied time | `ACTIVE` | unchanged | inactivity-derived `SILENT_PASSIVE` | none |
+| inactivity-derived passive | `NoResponseTimeout` at unresponsive deadline | supplied time | `ACTIVE` | unchanged | `UNRESPONSIVE` signal state | none |
+| any non-closed | `ImmediateNeedSelected` | selected need | `ACTIVE` | may increase only | guidance, prompt, need | none |
+| any non-closed | `HazardReported` | hazard answer | unchanged | may increase only | hazard map, prompt/instruction | none |
+| any non-closed | `LocationUpdated` | valid location evidence | unchanged | unchanged | location only | `INVALID_LOCATION_EVIDENCE` |
+| any non-closed | `ConnectivityChanged` | measured condition | unchanged | unchanged | connectivity only | none |
+| any non-closed | `GuardianDeliveryChanged` | delivery event | unchanged | unchanged | matching guardian delivery only | none |
+| any non-closed | `GuardianAcknowledged` | guardian identity and timestamp | unchanged | unchanged | matching acknowledgement only | none |
+| any non-closed | `EmergencyCallUiOpened` | dialer/open event | unchanged | unchanged | emergency-service contact status only | none |
+| any non-closed | `DangerWorsening` | worsening event | `ACTIVE` | increases to `CRITICAL` | closure reset, prompt | none |
+| any non-closed | `CannotRespondSafely` | user cannot respond safely | `ACTIVE` | increases to `CRITICAL` | silent passive reason | none |
+| any non-closed | `StabilisationReached` | separation or hazard-resolved evidence | `STABILISING` | unchanged | prompt/closure status | `MISSING_POSITIVE_SAFETY_EVIDENCE` |
+| any non-closed | `SafeHandoverRequested` | verified handover evidence | `SAFE_HANDOVER` | unchanged | prompt | `MISSING_POSITIVE_SAFETY_EVIDENCE` |
+| any non-closed | `ClosureRequested` | user closure intent | `CLOSURE_PENDING` | unchanged | closure confirmation prompt | none |
+| `CLOSURE_PENDING` | `SecureClosureConfirmed` | secure safety or verified handover evidence | `CLOSED` | unchanged | closure status, clears prompt/instruction | `MISSING_POSITIVE_SAFETY_EVIDENCE` |
+| not `CLOSURE_PENDING` | `SecureClosureConfirmed` | even if evidence exists | unchanged | unchanged | none | `INVALID_LIFECYCLE_TRANSITION` |
+| `STABILISING` / `SAFE_HANDOVER` / `CLOSURE_PENDING` | `DangerReturned` | danger returned | `ACTIVE` | `CRITICAL` | closure reset, danger prompt | none |
+| `CLOSED` | any event | none accepted | unchanged | unchanged | none | `TERMINAL_SESSION_CLOSED` |
+
+Guardian acknowledgement proves only that a guardian response was accepted for the matching record. It does not prove user safety, hazard resolution, responder arrival, secure handover or closure.

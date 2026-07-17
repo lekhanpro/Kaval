@@ -16,6 +16,7 @@ import com.kaval.app.domain.model.HazardType
 import com.kaval.app.domain.model.ImmediateNeed
 import com.kaval.app.domain.model.InteractionMode
 import com.kaval.app.domain.model.SafetyAnswer
+import com.kaval.app.domain.model.TransitionResult
 import com.kaval.app.domain.model.TriggerMethod
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -164,7 +165,10 @@ class EmergencyFlowViewModel(
 
     private fun dispatch(input: EmergencyInput) {
         mutableState.update {
-            val reduced = GuardStateMachine.reduce(it.session, input)
+            val reduced = when (val result = GuardStateMachine.reduceWithResult(it.session, input)) {
+                is TransitionResult.Applied -> result.state
+                is TransitionResult.Rejected -> result.state
+            }
             persist(reduced)
             persistSnapshot(reduced)
             it.copy(session = reduced)
