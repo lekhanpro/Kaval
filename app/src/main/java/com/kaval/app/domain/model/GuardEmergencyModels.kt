@@ -35,6 +35,32 @@ enum class RiskLevel {
     CRITICAL
 }
 
+enum class RiskChangeEvidence {
+    USER_CONFIRMED_SEPARATION_FROM_DANGER,
+    REPORTED_HAZARD_RESOLVED,
+    GUARDIAN_CONFIRMED_ACTIVE_CONTACT,
+    VERIFIED_HANDOVER_COMPLETED,
+    USER_CONFIRMED_SAFE_THROUGH_SECURE_CLOSURE
+}
+
+enum class TransitionRejectionReason {
+    DUPLICATE_SESSION_TRIGGER,
+    TERMINAL_SESSION_CLOSED,
+    INVALID_LIFECYCLE_TRANSITION,
+    MISSING_POSITIVE_SAFETY_EVIDENCE,
+    INVALID_RISK_REDUCTION_EVIDENCE,
+    STALE_OR_WRONG_INCIDENT_EVIDENCE,
+    INVALID_LOCATION_EVIDENCE
+}
+
+sealed interface TransitionResult {
+    data class Applied(val state: EmergencySessionState) : TransitionResult
+    data class Rejected(
+        val state: EmergencySessionState,
+        val reason: TransitionRejectionReason
+    ) : TransitionResult
+}
+
 enum class ImmediateNeed {
     MOVE_AWAY,
     CANNOT_MOVE,
@@ -465,6 +491,10 @@ sealed interface EmergencyInput {
         val timestamp: Long
     ) : EmergencyInput
 
+    data class AutoProtectionStarted(
+        val timestamp: Long
+    ) : EmergencyInput
+
     data class InteractionSelected(
         val mode: InteractionMode,
         val timestamp: Long
@@ -514,11 +544,31 @@ sealed interface EmergencyInput {
     data class DangerWorsening(val timestamp: Long) : EmergencyInput
     data class CannotRespondSafely(val timestamp: Long) : EmergencyInput
     data class NoResponseTimeout(val timestamp: Long) : EmergencyInput
-    data class StabilisationReached(val timestamp: Long) : EmergencyInput
-    data class SafeHandoverRequested(val timestamp: Long) : EmergencyInput
+    data class StabilisationReached(
+        val timestamp: Long,
+        val evidence: RiskChangeEvidence? = RiskChangeEvidence.USER_CONFIRMED_SEPARATION_FROM_DANGER
+    ) : EmergencyInput
+
+    data class SafeHandoverRequested(
+        val timestamp: Long,
+        val evidence: RiskChangeEvidence? = RiskChangeEvidence.VERIFIED_HANDOVER_COMPLETED
+    ) : EmergencyInput
+
     data class ClosureRequested(val timestamp: Long) : EmergencyInput
-    data class SecureClosureConfirmed(val timestamp: Long) : EmergencyInput
+
+    data class SecureClosureConfirmed(
+        val timestamp: Long,
+        val evidence: RiskChangeEvidence? = RiskChangeEvidence.USER_CONFIRMED_SAFE_THROUGH_SECURE_CLOSURE
+    ) : EmergencyInput
+
     data class DangerReturned(val timestamp: Long) : EmergencyInput
+
+    data class RiskReductionRequested(
+        val proposedRisk: RiskLevel,
+        val evidence: RiskChangeEvidence?,
+        val timestamp: Long,
+        val incidentId: Long? = null
+    ) : EmergencyInput
 }
 
 object GuardPlaybooks {
@@ -633,12 +683,22 @@ object GuardPlaybooks {
 }
 
 object GuardStateMachine {
+    fun reduceWithResult(
+        state: EmergencySessionState,
+        input: EmergencyInput
+    ): TransitionResult {
+        validateTransition(state, input)?.let { reason ->
+            return TransitionResult.Rejected(state, reason)
+        }
+        return TransitionResult.Applied(reduce(state, input))
+    }
+
     fun reduce(
         state: EmergencySessionState,
         input: EmergencyInput
     ): EmergencySessionState = when (input) {
         is EmergencyInput.SosTriggered -> EmergencySessionState(
-            lifecycle = IncidentLifecycle.AUTO_PROTECTION,
+            lifecycle = IncidentLifecycle.TRIGGERED,
             triggerMethod = input.triggerMethod,
             riskLevel = RiskLevel.HIGH,
             communication = CommunicationState(guardianAlertStatus = AlertDeliveryStatus.QUEUED),
@@ -647,6 +707,28 @@ object GuardStateMachine {
             createdAtMillis = input.timestamp,
             updatedAtMillis = input.timestamp,
             interactionPromptPresentedAtMillis = input.timestamp,
+            voiceOutputAllowed = false
+        )
+
+        is EmergencyInput.AutoProtectionStarted -> state.copy(
+            lifecycle = IncidentLifecycle.AUTO_PROTECTION,
+            triggerMethod = state.triggerMethod ?: TriggerMethod.SAFETY_ASSIST,
+            riskLevel = maxOf(state.riskLevel, RiskLevel.HIGH),
+            communication = state.communication.copy(
+                guardianAlertStatus = when (state.communication.guardianAlertStatus) {
+                    AlertDeliveryStatus.NOT_STARTED -> AlertDeliveryStatus.QUEUED
+                    else -> state.communication.guardianAlertStatus
+                }
+            ),
+            location = if (state.location.status == EmergencyLocationStatus.UNKNOWN) {
+                EmergencyLocation(status = EmergencyLocationStatus.ACQUIRING)
+            } else {
+                state.location
+            },
+            currentPromptId = state.currentPromptId ?: "active_status",
+            createdAtMillis = state.createdAtMillis.takeIf { it > 0L } ?: input.timestamp,
+            updatedAtMillis = input.timestamp,
+            interactionPromptPresentedAtMillis = state.interactionPromptPresentedAtMillis ?: input.timestamp,
             voiceOutputAllowed = false
         )
 
@@ -824,7 +906,95 @@ object GuardStateMachine {
             currentPromptId = if (state.interactionMode == InteractionMode.SILENT_PASSIVE) null else "danger_worsening",
             updatedAtMillis = input.timestamp
         )
+
+        is EmergencyInput.RiskReductionRequested -> state.copy(
+            riskLevel = input.proposedRisk,
+            updatedAtMillis = input.timestamp
+        )
     }
+
+    private fun validateTransition(
+        state: EmergencySessionState,
+        input: EmergencyInput
+    ): TransitionRejectionReason? {
+        if (state.lifecycle == IncidentLifecycle.CLOSED) {
+            return TransitionRejectionReason.TERMINAL_SESSION_CLOSED
+        }
+        return when (input) {
+            is EmergencyInput.SosTriggered -> validateSessionStart(state)
+
+            is EmergencyInput.AutoProtectionStarted -> validateAutoProtectionStart(state)
+
+            is EmergencyInput.StabilisationReached -> {
+                if (input.evidence in stabilisationEvidence) null
+                else TransitionRejectionReason.MISSING_POSITIVE_SAFETY_EVIDENCE
+            }
+
+            is EmergencyInput.SafeHandoverRequested -> {
+                if (input.evidence == RiskChangeEvidence.VERIFIED_HANDOVER_COMPLETED) null
+                else TransitionRejectionReason.MISSING_POSITIVE_SAFETY_EVIDENCE
+            }
+
+            is EmergencyInput.SecureClosureConfirmed -> when {
+                state.lifecycle != IncidentLifecycle.CLOSURE_PENDING ->
+                    TransitionRejectionReason.INVALID_LIFECYCLE_TRANSITION
+                input.evidence in secureClosureEvidence -> null
+                else -> TransitionRejectionReason.MISSING_POSITIVE_SAFETY_EVIDENCE
+            }
+
+            is EmergencyInput.RiskReductionRequested -> validateRiskReduction(state, input)
+
+            is EmergencyInput.LocationUpdated -> {
+                if (input.location.condition == EvidenceCondition.INVALID) {
+                    TransitionRejectionReason.INVALID_LOCATION_EVIDENCE
+                } else {
+                    null
+                }
+            }
+
+            else -> null
+        }
+    }
+
+    private fun validateSessionStart(state: EmergencySessionState): TransitionRejectionReason? =
+        if (state.lifecycle == IncidentLifecycle.IDLE) null else TransitionRejectionReason.DUPLICATE_SESSION_TRIGGER
+
+    private fun validateAutoProtectionStart(state: EmergencySessionState): TransitionRejectionReason? =
+        when (state.lifecycle) {
+            IncidentLifecycle.IDLE,
+            IncidentLifecycle.TRIGGERED -> null
+            else -> TransitionRejectionReason.DUPLICATE_SESSION_TRIGGER
+        }
+
+    private fun validateRiskReduction(
+        state: EmergencySessionState,
+        input: EmergencyInput.RiskReductionRequested
+    ): TransitionRejectionReason? {
+        val isReduction = input.proposedRisk.ordinal < state.riskLevel.ordinal
+        if (!isReduction) return null
+        return if (input.evidence in riskReductionEvidence) {
+            null
+        } else {
+            TransitionRejectionReason.INVALID_RISK_REDUCTION_EVIDENCE
+        }
+    }
+
+    private val riskReductionEvidence = setOf(
+        RiskChangeEvidence.USER_CONFIRMED_SEPARATION_FROM_DANGER,
+        RiskChangeEvidence.REPORTED_HAZARD_RESOLVED,
+        RiskChangeEvidence.VERIFIED_HANDOVER_COMPLETED,
+        RiskChangeEvidence.USER_CONFIRMED_SAFE_THROUGH_SECURE_CLOSURE
+    )
+
+    private val stabilisationEvidence = setOf(
+        RiskChangeEvidence.USER_CONFIRMED_SEPARATION_FROM_DANGER,
+        RiskChangeEvidence.REPORTED_HAZARD_RESOLVED
+    )
+
+    private val secureClosureEvidence = setOf(
+        RiskChangeEvidence.USER_CONFIRMED_SAFE_THROUGH_SECURE_CLOSURE,
+        RiskChangeEvidence.VERIFIED_HANDOVER_COMPLETED
+    )
 
     private fun guidanceFor(need: ImmediateNeed): GuidanceMode = when (need) {
         ImmediateNeed.MOVE_AWAY -> GuidanceMode.ESCAPE

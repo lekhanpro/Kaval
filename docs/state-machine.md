@@ -4,7 +4,8 @@ This document records the current Stage 1 GUARD interaction semantics.
 
 ## Interaction Timing
 
-- `SosTriggered(timestamp)` records `createdAtMillis`, `updatedAtMillis`, and `interactionPromptPresentedAtMillis` from the supplied timestamp.
+- `SosTriggered(timestamp)` creates the local `TRIGGERED` emergency session and records `createdAtMillis`, `updatedAtMillis`, and `interactionPromptPresentedAtMillis` from the supplied timestamp.
+- `AutoProtectionStarted(timestamp)` must be dispatched immediately after the triggered session is durably saved; it moves the same session into `AUTO_PROTECTION` without waiting for user input, fresh GPS, guardian acknowledgement, reverse geocoding, category selection or landmark input.
 - The reducer is deterministic: timeout decisions use only timestamps carried by `EmergencyInput`.
 - `GuardStateMachine.INITIAL_INTERACTION_TIMEOUT_MS` is `15_000`.
 - `GuardStateMachine.UNRESPONSIVE_CONFIRMATION_MS` is `45_000`.
@@ -142,3 +143,159 @@ Duplicate and stale event policy:
 - acknowledgement events update only the matching guardian and channel
 
 Delivery evidence must not silently change risk level, interaction mode, passive-mode reason, location evidence, inferred facts, escalation state, speaking ability, user safety, or emergency lifecycle.
+
+## Reducer Authority
+
+`GuardStateMachine` is the central authority for durable emergency-session changes. Orchestration layers may perform side effects, collect measured results, and submit typed `EmergencyInput` events, but durable axes must change through the reducer.
+
+The reducer boundary is pure:
+
+- no Android context;
+- no repositories or Room writes;
+- no SMS, backend, GPS, foreground-service or timer side effects;
+- no navigation;
+- no system-clock reads.
+
+Inputs carry all timestamps and evidence needed for deterministic decisions. `reduceWithResult(...)` returns either `TransitionResult.Applied` or `TransitionResult.Rejected`. A rejected transition preserves the previous immutable state and exposes a typed `TransitionRejectionReason`. `reduce(...)` remains as a compatibility wrapper for existing tests and legacy callers.
+
+Allowed direct-mutation exceptions:
+
+- initial reconstruction from persistence or `SavedStateHandle`;
+- DTO serialization/deserialization and persistence mapping;
+- immutable test-fixture construction;
+- strictly derived UI projection such as countdown seconds or formatting.
+
+## Initial SOS Risk
+
+`SosTriggered` establishes the approved initial risk: `HIGH`. `AutoProtectionStarted` preserves or raises to at least `HIGH` while keeping the same session identity.
+
+A default `EmergencySessionState` is not an active SOS session. Its default `SUPPORT` risk is only an idle baseline; the trigger transition, not the data-class default, creates the active emergency risk.
+
+## Risk Evidence
+
+Risk may increase when current emergency facts indicate worsening conditions:
+
+- `DangerWorsening` raises risk to `CRITICAL`;
+- `CannotRespondSafely` raises risk to `CRITICAL`;
+- relevant immediate needs may raise risk;
+- unresolved or unsafe hazard reports may raise risk to `CRITICAL`.
+
+Risk reduction requires typed positive evidence:
+
+- `USER_CONFIRMED_SEPARATION_FROM_DANGER`;
+- `REPORTED_HAZARD_RESOLVED`;
+- `VERIFIED_HANDOVER_COMPLETED`;
+- `USER_CONFIRMED_SAFE_THROUGH_SECURE_CLOSURE`.
+
+The following cannot reduce risk:
+
+- user silence;
+- interaction timeout;
+- entering `SILENT_PASSIVE`;
+- becoming `UNRESPONSIVE`;
+- message queued, sent or delivered;
+- guardian acknowledgement alone;
+- opening a dialer;
+- location becoming unavailable;
+- network becoming available;
+- absence of new danger evidence.
+
+`CRITICAL -> HIGH` is a risk reduction and still requires accepted positive evidence.
+
+## Secure Closure
+
+`ClosureRequested` records closure intent and moves the session to `CLOSURE_PENDING`; it does not close the emergency.
+
+`SecureClosureConfirmed` closes the emergency only from `CLOSURE_PENDING` and only with accepted closure evidence:
+
+- `USER_CONFIRMED_SAFE_THROUGH_SECURE_CLOSURE`;
+- `VERIFIED_HANDOVER_COMPLETED`.
+
+Guardian acknowledgement, SMS delivery, dialer opening, silence, location loss or recovered communication cannot close the session.
+
+## Lifecycle Transition Matrix
+
+| Current lifecycle | Event | Evidence requirement | Next lifecycle | Risk effect | Other axes affected | Rejection reason |
+|---|---|---|---|---|---|---|
+| `IDLE` | `SosTriggered` | trigger timestamp | `TRIGGERED` | `HIGH` | trigger, location acquiring, guardian queued, prompt time | none |
+| `TRIGGERED` | `AutoProtectionStarted` | supplied timestamp | `AUTO_PROTECTION` | unchanged or at least `HIGH` | same session, prompt time preserved, location/guardian state preserved | none |
+| `IDLE` | `AutoProtectionStarted` | supplied timestamp for non-SOS auto-protection entry | `AUTO_PROTECTION` | `HIGH` | safety-assist trigger, location acquiring, guardian queued, prompt time | none |
+| non-`IDLE` | `SosTriggered` / `AutoProtectionStarted` | none accepted | unchanged | unchanged | none | `DUPLICATE_SESSION_TRIGGER` |
+| any non-closed | `InteractionSelected` | selected mode | `ACTIVE` | unchanged | interaction mode, passive reason, prompt | none |
+| any non-closed | `NoResponseTimeout` before deadline | supplied time | unchanged | unchanged | updated time only | none |
+| any non-closed | `NoResponseTimeout` at first deadline from `UNKNOWN` | supplied time | `ACTIVE` | unchanged | inactivity-derived `SILENT_PASSIVE` | none |
+| inactivity-derived passive | `NoResponseTimeout` at unresponsive deadline | supplied time | `ACTIVE` | unchanged | `UNRESPONSIVE` signal state | none |
+| any non-closed | `ImmediateNeedSelected` | selected need | `ACTIVE` | may increase only | guidance, prompt, need | none |
+| any non-closed | `HazardReported` | hazard answer | unchanged | may increase only | hazard map, prompt/instruction | none |
+| any non-closed | `LocationUpdated` | valid location evidence | unchanged | unchanged | location only | `INVALID_LOCATION_EVIDENCE` |
+| any non-closed | `ConnectivityChanged` | measured condition | unchanged | unchanged | connectivity only | none |
+| any non-closed | `GuardianDeliveryChanged` | delivery event | unchanged | unchanged | matching guardian delivery only | none |
+| any non-closed | `GuardianAcknowledged` | guardian identity and timestamp | unchanged | unchanged | matching acknowledgement only | none |
+| any non-closed | `EmergencyCallUiOpened` | dialer/open event | unchanged | unchanged | emergency-service contact status only | none |
+| any non-closed | `DangerWorsening` | worsening event | `ACTIVE` | increases to `CRITICAL` | closure reset, prompt | none |
+| any non-closed | `CannotRespondSafely` | user cannot respond safely | `ACTIVE` | increases to `CRITICAL` | silent passive reason | none |
+| any non-closed | `StabilisationReached` | separation or hazard-resolved evidence | `STABILISING` | unchanged | prompt/closure status | `MISSING_POSITIVE_SAFETY_EVIDENCE` |
+| any non-closed | `SafeHandoverRequested` | verified handover evidence | `SAFE_HANDOVER` | unchanged | prompt | `MISSING_POSITIVE_SAFETY_EVIDENCE` |
+| any non-closed | `ClosureRequested` | user closure intent | `CLOSURE_PENDING` | unchanged | closure confirmation prompt | none |
+| `CLOSURE_PENDING` | `SecureClosureConfirmed` | secure safety or verified handover evidence | `CLOSED` | unchanged | closure status, clears prompt/instruction | `MISSING_POSITIVE_SAFETY_EVIDENCE` |
+| not `CLOSURE_PENDING` | `SecureClosureConfirmed` | even if evidence exists | unchanged | unchanged | none | `INVALID_LIFECYCLE_TRANSITION` |
+| `STABILISING` / `SAFE_HANDOVER` / `CLOSURE_PENDING` | `DangerReturned` | danger returned | `ACTIVE` | `CRITICAL` | closure reset, danger prompt | none |
+| `CLOSED` | any event | none accepted | unchanged | unchanged | none | `TERMINAL_SESSION_CLOSED` |
+
+Guardian acknowledgement proves only that a guardian response was accepted for the matching record. It does not prove user safety, hazard resolution, responder arrival, secure handover or closure.
+
+## Active Emergency Persistence And Recovery
+
+The authoritative durable store for active GUARD emergency recovery is Room, using the `active_emergency_sessions` table. `SavedStateHandle` remains a short-lived UI reconstruction aid only. It is not sufficient for process-death recovery.
+
+The active-session snapshot schema is versioned separately from the Room database with `snapshotVersion = 1`. The Room database version is `6`; migration `5 -> 6` creates the active-session table without destructive migration.
+
+Persisted source fields:
+
+- incident id and session id;
+- trigger method and trigger timestamp;
+- lifecycle and closure status;
+- interaction mode, passive-mode reason, interaction-prompt timestamp, passive-mode start timestamp, and last user-interaction timestamp;
+- risk, guidance mode, immediate need, and active hazard answers;
+- current prompt/instruction identifiers;
+- communication condition, emergency-service contact state, user safety state;
+- per-guardian delivery source records, including guardian id, channel, status, event timestamp, failure reason, retry count, incident association, acknowledgement status, and acknowledgement timestamp;
+- non-coordinate location evidence summary: status, accuracy, capture timestamp, source, evidence source, last-known flag, and evidence condition;
+- nullable absolute escalation deadline for later orchestration.
+
+Deliberately excluded fields:
+
+- coroutine jobs, timers, callbacks, Android contexts, navigation state, and foreground-service state;
+- SMS/backend/push side-effect state beyond measured delivery facts;
+- full conversations, unrestricted medical text, and unrestricted session JSON;
+- raw latitude and longitude, because no encrypted or approved sensitive-coordinate storage convention exists in the current repository;
+- derived aggregate values such as guardian aggregate state and recovered remaining escalation duration.
+
+Recovery sequence:
+
+1. query the single active-session row where lifecycle is not `CLOSED`;
+2. decode snapshot version, required identifiers, timestamps, and enum values safely;
+3. return `NoActiveSession`, `Recovered`, `CorruptStoredSession`, or `UnsupportedStoredVersion`;
+4. reconstruct immutable `EmergencySessionState`;
+5. recalculate location freshness from `recoveryNowMillis - capturedAtMillis`;
+6. rebuild guardian aggregate state from individual guardian records;
+7. expose escalation remaining/overdue information without executing escalation;
+8. publish recovered in-memory state without replaying SMS, backend calls, push sends, tracking, phone intents, guardian acknowledgements, or incident creation.
+
+Location recovery follows Stage 2 boundaries: evidence becomes stale only when `age > threshold`; evidence exactly at the threshold is still fresh. Recovered location evidence is never automatically marked current, and missing coordinates remain missing.
+
+Guardian recovery follows Stage 3 truth rules:
+
+- `QUEUED` stays `QUEUED`;
+- `SENDING` stays `SENDING`;
+- `SENT` stays `SENT`;
+- `DELIVERED` stays distinct from `ACKNOWLEDGED`;
+- acknowledgement never marks user safety.
+
+Closed sessions are not active sessions. They must not be resumed, reopened, used to restart tracking, used to replay communication, or navigated to as active emergency UI.
+
+Corrupt or unsupported stored state must not create a default emergency. Unknown enum values, invalid identifiers, malformed guardian records, invalid timestamps, unsupported snapshot versions, and impossible closed-active combinations are exposed as typed recovery failures.
+
+Retention status: active sessions are excluded from the existing completed-log cleanup by active lifecycle/status rules. Historical incident retention remains controlled by `logRetentionDays` in DataStore, defaulting to 28 days.
+
+Sensitive-storage evidence: no encrypted Room/DataStore convention was found. Active emergency persistence therefore stores only location evidence metadata, not raw coordinates.

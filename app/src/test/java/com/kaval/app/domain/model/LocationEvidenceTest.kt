@@ -253,8 +253,11 @@ class LocationEvidenceTest {
     @Test
     fun locationEvidenceDoesNotAlterInteractionOrRiskAxes() {
         val initial = GuardStateMachine.reduce(
-            EmergencySessionState(),
-            EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, 1_000L)
+            GuardStateMachine.reduce(
+                EmergencySessionState(),
+                EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, 1_000L)
+            ),
+            EmergencyInput.AutoProtectionStarted(1_001L)
         )
         val discreet = GuardStateMachine.reduce(
             initial,

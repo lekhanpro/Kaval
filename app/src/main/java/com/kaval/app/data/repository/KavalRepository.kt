@@ -3,11 +3,16 @@ package com.kaval.app.data.repository
 import com.kaval.app.data.datastore.KavalPreferences
 import com.kaval.app.data.local.dao.IncidentDao
 import com.kaval.app.data.local.dao.TrustedContactDao
+import com.kaval.app.data.local.entities.EmergencySessionRecoveryResult
 import com.kaval.app.data.local.entities.SmsDeliveryEntity
+import com.kaval.app.data.local.entities.recoverEmergencySession
+import com.kaval.app.data.local.entities.toActiveEntity
 import com.kaval.app.data.local.entities.toDomain
 import com.kaval.app.data.local.entities.toEntity
 import com.kaval.app.domain.model.AppearanceSettings
 import com.kaval.app.domain.model.EmergencyAlert
+import com.kaval.app.domain.model.EmergencySessionState
+import com.kaval.app.domain.model.IncidentLifecycle
 import com.kaval.app.domain.model.TrustedContact
 import com.kaval.app.domain.model.UserProfile
 import kotlinx.coroutines.flow.map
@@ -38,6 +43,28 @@ class KavalRepository(
     suspend fun deleteContact(contact: TrustedContact) = contactDao.delete(contact.toEntity())
 
     suspend fun saveAlert(alert: EmergencyAlert): Long = incidentDao.insert(alert.toEntity())
+
+    suspend fun saveActiveEmergencySession(
+        incidentId: Long,
+        session: EmergencySessionState,
+        escalationDeadlineAtMillis: Long? = null
+    ) {
+        if (session.lifecycle == IncidentLifecycle.CLOSED) {
+            incidentDao.clearActiveEmergencySession()
+        } else {
+            incidentDao.upsertActiveEmergencySession(
+                session.toActiveEntity(
+                    incidentId = incidentId,
+                    escalationDeadlineAtMillis = escalationDeadlineAtMillis
+                )
+            )
+        }
+    }
+
+    suspend fun recoverActiveEmergencySession(nowMillis: Long): EmergencySessionRecoveryResult =
+        incidentDao.activeEmergencySession().recoverEmergencySession(nowMillis)
+
+    suspend fun clearActiveEmergencySession() = incidentDao.clearActiveEmergencySession()
 
     suspend fun initializeSmsDeliveries(
         incidentId: Long,

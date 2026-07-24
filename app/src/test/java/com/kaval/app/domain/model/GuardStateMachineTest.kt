@@ -11,9 +11,26 @@ import org.junit.Test
 class GuardStateMachineTest {
     private fun triggered(time: Long = 1_000L): EmergencySessionState =
         GuardStateMachine.reduce(
-            EmergencySessionState(),
-            EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, time)
+            GuardStateMachine.reduce(
+                EmergencySessionState(),
+                EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, time)
+            ),
+            EmergencyInput.AutoProtectionStarted(time)
         )
+
+    @Test
+    fun sosTriggerCreatesTriggeredSessionBeforeAutomaticProtection() {
+        val state = GuardStateMachine.reduce(
+            EmergencySessionState(),
+            EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, 1_000L)
+        )
+
+        assertEquals(IncidentLifecycle.TRIGGERED, state.lifecycle)
+        assertEquals(AlertDeliveryStatus.QUEUED, state.communication.guardianAlertStatus)
+        assertEquals(EmergencyLocationStatus.ACQUIRING, state.location.status)
+        assertEquals("active_status", state.currentPromptId)
+        assertEquals(1_000L, state.interactionPromptPresentedAtMillis)
+    }
 
     @Test
     fun sosTriggerEntersAutomaticProtectionAndQueuesGuardianAlert() {

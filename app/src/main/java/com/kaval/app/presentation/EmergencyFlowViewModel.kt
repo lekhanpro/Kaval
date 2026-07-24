@@ -5,9 +5,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.kaval.app.KavalApplication
+import com.kaval.app.data.local.entities.EmergencySessionRecoveryResult
 import com.kaval.app.domain.model.AlertDeliveryStatus
 import com.kaval.app.domain.model.EmergencyInput
-import com.kaval.app.domain.model.EmergencyAlert
 import com.kaval.app.domain.model.EmergencyLocation
 import com.kaval.app.domain.model.EmergencyLocationStatus
 import com.kaval.app.domain.model.EmergencySessionState
@@ -16,6 +16,7 @@ import com.kaval.app.domain.model.HazardType
 import com.kaval.app.domain.model.ImmediateNeed
 import com.kaval.app.domain.model.InteractionMode
 import com.kaval.app.domain.model.SafetyAnswer
+import com.kaval.app.domain.model.TransitionResult
 import com.kaval.app.domain.model.TriggerMethod
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -39,25 +40,24 @@ class EmergencyFlowViewModel(
     private val repository = (application as KavalApplication).repository
     private val mutableState = MutableStateFlow(
         EmergencyFlowUiState(
-            session = restoreSession() ?: GuardStateMachine.reduce(
-                EmergencySessionState(),
-                EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, now())
-            )
+            session = restoreSession() ?: createAutoProtectionSession(now())
         )
     )
     val state: StateFlow<EmergencyFlowUiState> = mutableState.asStateFlow()
     private var responseTimerJob: Job? = null
     private var closureHoldJob: Job? = null
-    private var lastPersistedSnapshotKey: String? = null
 
     init {
         persist(mutableState.value.session)
-        persistSnapshot(mutableState.value.session)
+        recoverDurableSession()
         startResponseTimer()
     }
 
     fun attachIncidentId(incidentId: Long) {
-        if (incidentId > 0L) savedStateHandle[KEY_INCIDENT_ID] = incidentId
+        if (incidentId > 0L) {
+            savedStateHandle[KEY_INCIDENT_ID] = incidentId
+            persistDurable(mutableState.value.session)
+        }
     }
 
     fun syncFromAppState(appState: KavalUiState, incidentId: Long? = savedStateHandle.get<Long>(KEY_INCIDENT_ID)) {
@@ -164,9 +164,12 @@ class EmergencyFlowViewModel(
 
     private fun dispatch(input: EmergencyInput) {
         mutableState.update {
-            val reduced = GuardStateMachine.reduce(it.session, input)
+            val reduced = when (val result = GuardStateMachine.reduceWithResult(it.session, input)) {
+                is TransitionResult.Applied -> result.state
+                is TransitionResult.Rejected -> result.state
+            }
             persist(reduced)
-            persistSnapshot(reduced)
+            persistDurable(reduced)
             it.copy(session = reduced)
         }
     }
@@ -194,57 +197,50 @@ class EmergencyFlowViewModel(
         savedStateHandle[KEY_CREATED_AT] = session.createdAtMillis
     }
 
-    private fun persistSnapshot(session: EmergencySessionState) {
-        val snapshotKey = listOf(
-            session.sessionId,
-            session.lifecycle.name,
-            session.interactionMode.name,
-            session.immediateNeed?.name.orEmpty(),
-            session.guidanceMode.name,
-            session.currentPromptId.orEmpty(),
-            session.location.status.name,
-            session.communication.guardianAlertStatus.name,
-            session.closureStatus.name
-        ).joinToString("|")
-        if (snapshotKey == lastPersistedSnapshotKey) return
-        lastPersistedSnapshotKey = snapshotKey
+    private fun persistDurable(session: EmergencySessionState) {
+        val incidentId = savedStateHandle.get<Long>(KEY_INCIDENT_ID)?.takeIf { it > 0L } ?: return
         viewModelScope.launch {
-            repository.saveAlert(
-                EmergencyAlert(
-                    type = "GUARD_STATE",
-                    title = "GUARD ${session.lifecycle.name.lowercase().replace('_', ' ')}",
-                    message = buildString {
-                        appendLine("session=${session.sessionId}")
-                        appendLine("lifecycle=${session.lifecycle.name}")
-                        appendLine("interaction=${session.interactionMode.name}")
-                        appendLine("risk=${session.riskLevel.name}")
-                        appendLine("need=${session.immediateNeed?.name ?: "UNKNOWN"}")
-                        appendLine("guidance=${session.guidanceMode.name}")
-                        appendLine("prompt=${session.currentPromptId ?: "NONE"}")
-                        appendLine("locationStatus=${session.location.status.name}")
-                        appendLine("guardianStatus=${session.communication.guardianAlertStatus.name}")
-                        appendLine("closure=${session.closureStatus.name}")
-                    },
-                    timestamp = session.updatedAtMillis.takeIf { it > 0 } ?: System.currentTimeMillis(),
-                    status = session.lifecycle.name,
-                    locationLabel = session.location.status.name,
-                    contactsNotified = 0,
-                    isDemo = false,
-                    locationStatus = session.location.status.name.lowercase(),
-                    mapsLink = null,
-                    smsStatus = session.communication.guardianAlertStatus.name.lowercase(),
-                    permissionStatus = "not_required"
-                )
-            )
+            runCatching {
+                repository.saveActiveEmergencySession(incidentId, session)
+            }
+        }
+    }
+
+    private fun recoverDurableSession() {
+        viewModelScope.launch {
+            when (val recovered = repository.recoverActiveEmergencySession(now())) {
+                is EmergencySessionRecoveryResult.Recovered -> {
+                    savedStateHandle[KEY_INCIDENT_ID] = recovered.incidentId
+                    persist(recovered.state)
+                    mutableState.update { it.copy(session = recovered.state) }
+                }
+                EmergencySessionRecoveryResult.NoActiveSession,
+                is EmergencySessionRecoveryResult.CorruptStoredSession,
+                is EmergencySessionRecoveryResult.UnsupportedStoredVersion -> Unit
+            }
         }
     }
 
     private fun restoreSession(): EmergencySessionState? {
         val sessionId = savedStateHandle.get<String>(KEY_SESSION_ID) ?: return null
         val timestamp = savedStateHandle.get<Long>(KEY_CREATED_AT) ?: now()
-        return GuardStateMachine.reduce(
-            EmergencySessionState(sessionId = sessionId),
+        return createAutoProtectionSession(timestamp, sessionId)
+    }
+
+    private fun createAutoProtectionSession(
+        timestamp: Long,
+        sessionId: String? = null
+    ): EmergencySessionState {
+        val initial = sessionId
+            ?.let { EmergencySessionState(sessionId = it) }
+            ?: EmergencySessionState()
+        val triggered = GuardStateMachine.reduce(
+            initial,
             EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, timestamp)
+        )
+        return GuardStateMachine.reduce(
+            triggered,
+            EmergencyInput.AutoProtectionStarted(timestamp)
         )
     }
 

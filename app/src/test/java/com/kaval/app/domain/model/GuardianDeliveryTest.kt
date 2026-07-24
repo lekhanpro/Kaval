@@ -271,8 +271,11 @@ class GuardianDeliveryTest {
 
     private fun triggered(): EmergencySessionState =
         GuardStateMachine.reduce(
-            EmergencySessionState(sessionId = "incident-1", createdAtMillis = 1_000L),
-            EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, 1_000L)
+            GuardStateMachine.reduce(
+                EmergencySessionState(sessionId = "incident-1", createdAtMillis = 1_000L),
+                EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, 1_000L)
+            ),
+            EmergencyInput.AutoProtectionStarted(1_001L)
         )
 
     private fun EmergencySessionState.applyInput(input: EmergencyInput): EmergencySessionState =

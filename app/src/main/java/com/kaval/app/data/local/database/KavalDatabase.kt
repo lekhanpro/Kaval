@@ -8,13 +8,19 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.kaval.app.data.local.dao.IncidentDao
 import com.kaval.app.data.local.dao.TrustedContactDao
+import com.kaval.app.data.local.entities.ActiveEmergencySessionEntity
 import com.kaval.app.data.local.entities.IncidentEntity
 import com.kaval.app.data.local.entities.SmsDeliveryEntity
 import com.kaval.app.data.local.entities.TrustedContactEntity
 
 @Database(
-    entities = [TrustedContactEntity::class, IncidentEntity::class, SmsDeliveryEntity::class],
-    version = 5,
+    entities = [
+        TrustedContactEntity::class,
+        IncidentEntity::class,
+        SmsDeliveryEntity::class,
+        ActiveEmergencySessionEntity::class
+    ],
+    version = 6,
     exportSchema = false
 )
 abstract class KavalDatabase : RoomDatabase() {
@@ -26,7 +32,13 @@ abstract class KavalDatabase : RoomDatabase() {
             context.applicationContext,
             KavalDatabase::class.java,
             "kaval.db"
-        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+        ).addMigrations(
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+            MIGRATION_5_6
+        ).build()
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -138,6 +150,47 @@ abstract class KavalDatabase : RoomDatabase() {
         private val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE sms_deliveries ADD COLUMN diagnosticText TEXT")
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS active_emergency_sessions (
+                        slotId INTEGER NOT NULL PRIMARY KEY,
+                        snapshotVersion INTEGER NOT NULL,
+                        incidentId INTEGER NOT NULL,
+                        sessionId TEXT NOT NULL,
+                        triggerMethod TEXT,
+                        createdAtMillis INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL,
+                        lifecycle TEXT NOT NULL,
+                        closureStatus TEXT NOT NULL,
+                        interactionMode TEXT NOT NULL,
+                        passiveModeReason TEXT NOT NULL,
+                        interactionPromptPresentedAtMillis INTEGER,
+                        passiveModeStartedAtMillis INTEGER,
+                        lastUserInteractionAtMillis INTEGER,
+                        riskLevel TEXT NOT NULL,
+                        guidanceMode TEXT NOT NULL,
+                        immediateNeed TEXT,
+                        activeHazards TEXT NOT NULL,
+                        currentInstructionId TEXT,
+                        currentPromptId TEXT,
+                        locationStatus TEXT NOT NULL,
+                        locationAccuracyMeters REAL,
+                        locationCapturedAtMillis INTEGER,
+                        locationSource TEXT NOT NULL,
+                        locationEvidenceSource TEXT NOT NULL,
+                        locationIsLastKnown INTEGER NOT NULL,
+                        locationCondition TEXT NOT NULL,
+                        connectivityStatus TEXT NOT NULL,
+                        guardianDeliveries TEXT NOT NULL,
+                        emergencyServiceContactStatus TEXT NOT NULL,
+                        userSafetyState TEXT NOT NULL,
+                        escalationDeadlineAtMillis INTEGER
+                    )
+                """.trimIndent())
             }
         }
     }
