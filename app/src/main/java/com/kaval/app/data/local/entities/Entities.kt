@@ -63,6 +63,42 @@ data class SmsDeliveryEntity(
     val diagnosticText: String? = null
 )
 
+@Entity(tableName = "active_emergency_sessions")
+data class ActiveEmergencySessionEntity(
+    @PrimaryKey val slotId: Int = 1,
+    val snapshotVersion: Int,
+    val incidentId: Long,
+    val sessionId: String,
+    val triggerMethod: String?,
+    val createdAtMillis: Long,
+    val updatedAtMillis: Long,
+    val lifecycle: String,
+    val closureStatus: String,
+    val interactionMode: String,
+    val passiveModeReason: String,
+    val interactionPromptPresentedAtMillis: Long?,
+    val passiveModeStartedAtMillis: Long?,
+    val lastUserInteractionAtMillis: Long?,
+    val riskLevel: String,
+    val guidanceMode: String,
+    val immediateNeed: String?,
+    val activeHazards: String,
+    val currentInstructionId: String?,
+    val currentPromptId: String?,
+    val locationStatus: String,
+    val locationAccuracyMeters: Float?,
+    val locationCapturedAtMillis: Long?,
+    val locationSource: String,
+    val locationEvidenceSource: String,
+    val locationIsLastKnown: Boolean,
+    val locationCondition: String,
+    val connectivityStatus: String,
+    val guardianDeliveries: String,
+    val emergencyServiceContactStatus: String,
+    val userSafetyState: String,
+    val escalationDeadlineAtMillis: Long?
+)
+
 data class IncidentWithContacts(
     @Embedded val incident: IncidentEntity,
     @Relation(parentColumn = "id", entityColumn = "incidentId")

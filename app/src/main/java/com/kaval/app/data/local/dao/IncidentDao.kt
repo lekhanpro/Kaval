@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import com.kaval.app.data.local.entities.ActiveEmergencySessionEntity
 import com.kaval.app.data.local.entities.IncidentEntity
 import com.kaval.app.data.local.entities.IncidentWithContacts
 import com.kaval.app.data.local.entities.SmsDeliveryEntity
@@ -21,6 +22,15 @@ interface IncidentDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSmsDeliveries(statuses: List<SmsDeliveryEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertActiveEmergencySession(session: ActiveEmergencySessionEntity)
+
+    @Query("SELECT * FROM active_emergency_sessions WHERE slotId = 1 AND lifecycle != 'CLOSED' LIMIT 1")
+    suspend fun activeEmergencySession(): ActiveEmergencySessionEntity?
+
+    @Query("DELETE FROM active_emergency_sessions WHERE slotId = 1")
+    suspend fun clearActiveEmergencySession()
 
     @Query("""
         UPDATE sms_deliveries SET

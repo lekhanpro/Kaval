@@ -241,3 +241,59 @@ Guardian acknowledgement, SMS delivery, dialer opening, silence, location loss o
 | `CLOSED` | any event | none accepted | unchanged | unchanged | none | `TERMINAL_SESSION_CLOSED` |
 
 Guardian acknowledgement proves only that a guardian response was accepted for the matching record. It does not prove user safety, hazard resolution, responder arrival, secure handover or closure.
+
+## Active Emergency Persistence And Recovery
+
+The authoritative durable store for active GUARD emergency recovery is Room, using the `active_emergency_sessions` table. `SavedStateHandle` remains a short-lived UI reconstruction aid only. It is not sufficient for process-death recovery.
+
+The active-session snapshot schema is versioned separately from the Room database with `snapshotVersion = 1`. The Room database version is `6`; migration `5 -> 6` creates the active-session table without destructive migration.
+
+Persisted source fields:
+
+- incident id and session id;
+- trigger method and trigger timestamp;
+- lifecycle and closure status;
+- interaction mode, passive-mode reason, interaction-prompt timestamp, passive-mode start timestamp, and last user-interaction timestamp;
+- risk, guidance mode, immediate need, and active hazard answers;
+- current prompt/instruction identifiers;
+- communication condition, emergency-service contact state, user safety state;
+- per-guardian delivery source records, including guardian id, channel, status, event timestamp, failure reason, retry count, incident association, acknowledgement status, and acknowledgement timestamp;
+- non-coordinate location evidence summary: status, accuracy, capture timestamp, source, evidence source, last-known flag, and evidence condition;
+- nullable absolute escalation deadline for later orchestration.
+
+Deliberately excluded fields:
+
+- coroutine jobs, timers, callbacks, Android contexts, navigation state, and foreground-service state;
+- SMS/backend/push side-effect state beyond measured delivery facts;
+- full conversations, unrestricted medical text, and unrestricted session JSON;
+- raw latitude and longitude, because no encrypted or approved sensitive-coordinate storage convention exists in the current repository;
+- derived aggregate values such as guardian aggregate state and recovered remaining escalation duration.
+
+Recovery sequence:
+
+1. query the single active-session row where lifecycle is not `CLOSED`;
+2. decode snapshot version, required identifiers, timestamps, and enum values safely;
+3. return `NoActiveSession`, `Recovered`, `CorruptStoredSession`, or `UnsupportedStoredVersion`;
+4. reconstruct immutable `EmergencySessionState`;
+5. recalculate location freshness from `recoveryNowMillis - capturedAtMillis`;
+6. rebuild guardian aggregate state from individual guardian records;
+7. expose escalation remaining/overdue information without executing escalation;
+8. publish recovered in-memory state without replaying SMS, backend calls, push sends, tracking, phone intents, guardian acknowledgements, or incident creation.
+
+Location recovery follows Stage 2 boundaries: evidence becomes stale only when `age > threshold`; evidence exactly at the threshold is still fresh. Recovered location evidence is never automatically marked current, and missing coordinates remain missing.
+
+Guardian recovery follows Stage 3 truth rules:
+
+- `QUEUED` stays `QUEUED`;
+- `SENDING` stays `SENDING`;
+- `SENT` stays `SENT`;
+- `DELIVERED` stays distinct from `ACKNOWLEDGED`;
+- acknowledgement never marks user safety.
+
+Closed sessions are not active sessions. They must not be resumed, reopened, used to restart tracking, used to replay communication, or navigated to as active emergency UI.
+
+Corrupt or unsupported stored state must not create a default emergency. Unknown enum values, invalid identifiers, malformed guardian records, invalid timestamps, unsupported snapshot versions, and impossible closed-active combinations are exposed as typed recovery failures.
+
+Retention status: active sessions are excluded from the existing completed-log cleanup by active lifecycle/status rules. Historical incident retention remains controlled by `logRetentionDays` in DataStore, defaulting to 28 days.
+
+Sensitive-storage evidence: no encrypted Room/DataStore convention was found. Active emergency persistence therefore stores only location evidence metadata, not raw coordinates.
