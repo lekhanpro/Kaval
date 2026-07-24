@@ -9,14 +9,19 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kaval.app.KavalApplication
 import com.kaval.app.data.sms.SmsDeliveryStatusReceiver
+import com.kaval.app.domain.model.EmergencyInput
 import com.kaval.app.domain.model.EmergencyAlert
+import com.kaval.app.domain.model.EmergencyLocation
+import com.kaval.app.domain.model.EmergencyLocationStatus
+import com.kaval.app.domain.model.GuardStateMachine
 import com.kaval.app.domain.model.KavalLocation
 import com.kaval.app.domain.model.LocationStatus
 import com.kaval.app.domain.model.LocationPermissionLevel
 import com.kaval.app.domain.model.TrustedContact
+import com.kaval.app.domain.model.TriggerMethod
 import com.kaval.app.service.KavalForegroundService
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.supervisorScope
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -62,12 +67,13 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
         }
         val trackingUrl = trackingToken?.let(trackingClient::trackingUrl)
         val message = buildSosMessage(state, location, trackingUrl)
+        val triggeredAt = System.currentTimeMillis()
         val incidentId = repository.saveAlert(
             EmergencyAlert(
                 type = MESSAGE_TYPE,
                 title = "SOS Alert",
                 message = message,
-                timestamp = System.currentTimeMillis(),
+                timestamp = triggeredAt,
                 status = "Active",
                 locationLabel = if (locationAttached) "Location attached" else "Location unavailable",
                 contactsNotified = 0,
@@ -80,9 +86,29 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
                 errorReason = errorReason
             )
         )
+        val triggeredSession = GuardStateMachine.reduce(
+            com.kaval.app.domain.model.EmergencySessionState(),
+            EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, triggeredAt)
+        ).let { session ->
+            if (locationAttached && location != null) {
+                GuardStateMachine.reduce(
+                    session,
+                    EmergencyInput.LocationUpdated(location.toEmergencyLocation(isLastKnown = true, nowMillis = triggeredAt), triggeredAt)
+                )
+            } else {
+                session
+            }
+        }
+        repository.saveActiveEmergencySession(incidentId, triggeredSession)
+
+        val autoProtectionSession = GuardStateMachine.reduce(
+            triggeredSession,
+            EmergencyInput.AutoProtectionStarted(triggeredAt)
+        )
+        repository.saveActiveEmergencySession(incidentId, autoProtectionSession)
         onEmergencyReady(incidentId)
 
-        coroutineScope {
+        supervisorScope {
             launch {
                 if (!state.demoMode && (audioPermissionGranted || trackingToken != null)) {
                     runCatching {
@@ -98,13 +124,22 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
             }
             launch {
                 if (!state.demoMode && smsPermissionGranted && contacts.isNotEmpty()) {
-                    sendMultipartSms(incidentId, contacts, message, MESSAGE_TYPE)
+                    runCatching { sendMultipartSms(incidentId, contacts, message, MESSAGE_TYPE) }
                 }
             }
             launch {
                 if (!state.demoMode) {
-                    locationTracker.refreshLocation()
+                    runCatching { locationTracker.refreshLocation() }
                     val resolved = locationTracker.state.value.location
+                    val updatedSession = GuardStateMachine.reduce(
+                        autoProtectionSession,
+                        EmergencyInput.LocationUpdated(
+                            resolved?.toEmergencyLocation(isLastKnown = false, nowMillis = System.currentTimeMillis())
+                                ?: EmergencyLocation.unavailable(),
+                            System.currentTimeMillis()
+                        )
+                    )
+                    repository.saveActiveEmergencySession(incidentId, updatedSession)
                     if (location == null && resolved != null && smsPermissionGranted && contacts.isNotEmpty()) {
                         sendGuardianUpdate(
                             state,
@@ -290,6 +325,23 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
             else -> null
         }
     }
+
+    private fun KavalLocation.toEmergencyLocation(
+        isLastKnown: Boolean,
+        nowMillis: Long
+    ): EmergencyLocation = EmergencyLocation.observed(
+        latitude = latitude,
+        longitude = longitude,
+        accuracyMeters = accuracyMeters,
+        capturedAtMillis = timestampMillis,
+        source = if (isLastKnown) {
+            com.kaval.app.domain.model.LocationEvidenceSource.CACHED_LAST_KNOWN
+        } else {
+            com.kaval.app.domain.model.LocationEvidenceSource.DEVICE_FUSED
+        },
+        isLastKnown = isLastKnown,
+        nowMillis = nowMillis
+    )
 
     companion object {
         private const val MESSAGE_TYPE = "SOS"

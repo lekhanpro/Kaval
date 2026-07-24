@@ -40,10 +40,7 @@ class EmergencyFlowViewModel(
     private val repository = (application as KavalApplication).repository
     private val mutableState = MutableStateFlow(
         EmergencyFlowUiState(
-            session = restoreSession() ?: GuardStateMachine.reduce(
-                EmergencySessionState(),
-                EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, now())
-            )
+            session = restoreSession() ?: createAutoProtectionSession(now())
         )
     )
     val state: StateFlow<EmergencyFlowUiState> = mutableState.asStateFlow()
@@ -227,9 +224,23 @@ class EmergencyFlowViewModel(
     private fun restoreSession(): EmergencySessionState? {
         val sessionId = savedStateHandle.get<String>(KEY_SESSION_ID) ?: return null
         val timestamp = savedStateHandle.get<Long>(KEY_CREATED_AT) ?: now()
-        return GuardStateMachine.reduce(
-            EmergencySessionState(sessionId = sessionId),
+        return createAutoProtectionSession(timestamp, sessionId)
+    }
+
+    private fun createAutoProtectionSession(
+        timestamp: Long,
+        sessionId: String? = null
+    ): EmergencySessionState {
+        val initial = sessionId
+            ?.let { EmergencySessionState(sessionId = it) }
+            ?: EmergencySessionState()
+        val triggered = GuardStateMachine.reduce(
+            initial,
             EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, timestamp)
+        )
+        return GuardStateMachine.reduce(
+            triggered,
+            EmergencyInput.AutoProtectionStarted(timestamp)
         )
     }
 

@@ -4,7 +4,8 @@ This document records the current Stage 1 GUARD interaction semantics.
 
 ## Interaction Timing
 
-- `SosTriggered(timestamp)` records `createdAtMillis`, `updatedAtMillis`, and `interactionPromptPresentedAtMillis` from the supplied timestamp.
+- `SosTriggered(timestamp)` creates the local `TRIGGERED` emergency session and records `createdAtMillis`, `updatedAtMillis`, and `interactionPromptPresentedAtMillis` from the supplied timestamp.
+- `AutoProtectionStarted(timestamp)` must be dispatched immediately after the triggered session is durably saved; it moves the same session into `AUTO_PROTECTION` without waiting for user input, fresh GPS, guardian acknowledgement, reverse geocoding, category selection or landmark input.
 - The reducer is deterministic: timeout decisions use only timestamps carried by `EmergencyInput`.
 - `GuardStateMachine.INITIAL_INTERACTION_TIMEOUT_MS` is `15_000`.
 - `GuardStateMachine.UNRESPONSIVE_CONFIRMATION_MS` is `45_000`.
@@ -166,7 +167,7 @@ Allowed direct-mutation exceptions:
 
 ## Initial SOS Risk
 
-`SosTriggered` and `AutoProtectionStarted` establish the approved initial risk: `HIGH`.
+`SosTriggered` establishes the approved initial risk: `HIGH`. `AutoProtectionStarted` preserves or raises to at least `HIGH` while keeping the same session identity.
 
 A default `EmergencySessionState` is not an active SOS session. Its default `SUPPORT` risk is only an idle baseline; the trigger transition, not the data-class default, creates the active emergency risk.
 
@@ -216,8 +217,9 @@ Guardian acknowledgement, SMS delivery, dialer opening, silence, location loss o
 
 | Current lifecycle | Event | Evidence requirement | Next lifecycle | Risk effect | Other axes affected | Rejection reason |
 |---|---|---|---|---|---|---|
-| `IDLE` | `SosTriggered` | trigger timestamp | `AUTO_PROTECTION` | `HIGH` | trigger, location acquiring, guardian queued, prompt time | none |
-| `IDLE` | `AutoProtectionStarted` | supplied timestamp | `AUTO_PROTECTION` | `HIGH` | trigger, location acquiring, guardian queued, prompt time | none |
+| `IDLE` | `SosTriggered` | trigger timestamp | `TRIGGERED` | `HIGH` | trigger, location acquiring, guardian queued, prompt time | none |
+| `TRIGGERED` | `AutoProtectionStarted` | supplied timestamp | `AUTO_PROTECTION` | unchanged or at least `HIGH` | same session, prompt time preserved, location/guardian state preserved | none |
+| `IDLE` | `AutoProtectionStarted` | supplied timestamp for non-SOS auto-protection entry | `AUTO_PROTECTION` | `HIGH` | safety-assist trigger, location acquiring, guardian queued, prompt time | none |
 | non-`IDLE` | `SosTriggered` / `AutoProtectionStarted` | none accepted | unchanged | unchanged | none | `DUPLICATE_SESSION_TRIGGER` |
 | any non-closed | `InteractionSelected` | selected mode | `ACTIVE` | unchanged | interaction mode, passive reason, prompt | none |
 | any non-closed | `NoResponseTimeout` before deadline | supplied time | unchanged | unchanged | updated time only | none |

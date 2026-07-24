@@ -233,8 +233,11 @@ class EmergencySessionPersistenceTest {
 
     private fun triggered(): EmergencySessionState =
         GuardStateMachine.reduce(
-            EmergencySessionState(sessionId = "session-1"),
-            EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, 1_000L)
+            GuardStateMachine.reduce(
+                EmergencySessionState(sessionId = "session-1"),
+                EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, 1_000L)
+            ),
+            EmergencyInput.AutoProtectionStarted(1_001L)
         )
 
     private fun EmergencySessionState.apply(input: EmergencyInput): EmergencySessionState =

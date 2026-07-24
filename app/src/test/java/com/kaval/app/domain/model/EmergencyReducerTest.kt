@@ -14,7 +14,7 @@ class EmergencyReducerTest {
 
         val state = result.appliedState()
         assertEquals(RiskLevel.HIGH, state.riskLevel)
-        assertEquals(IncidentLifecycle.AUTO_PROTECTION, state.lifecycle)
+        assertEquals(IncidentLifecycle.TRIGGERED, state.lifecycle)
         assertEquals(1_000L, state.interactionPromptPresentedAtMillis)
     }
 
@@ -37,11 +37,14 @@ class EmergencyReducerTest {
 
     @Test
     fun autoProtectionStartUsesDocumentedInitialTransition() {
-        val result = EmergencySessionState().apply(EmergencyInput.AutoProtectionStarted(1_000L))
+        val triggered = EmergencySessionState().apply(
+            EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, 1_000L)
+        ).appliedState()
+        val result = triggered.apply(EmergencyInput.AutoProtectionStarted(1_001L))
 
         val state = result.appliedState()
         assertEquals(IncidentLifecycle.AUTO_PROTECTION, state.lifecycle)
-        assertEquals(TriggerMethod.SAFETY_ASSIST, state.triggerMethod)
+        assertEquals(TriggerMethod.EMERGENCY_SOS, state.triggerMethod)
         assertEquals(RiskLevel.HIGH, state.riskLevel)
     }
 
@@ -242,16 +245,28 @@ class EmergencyReducerTest {
 
     @Test
     fun reducerDoesNotNeedAndroidNetworkDatabaseOrClockDependencies() {
-        val active = EmergencySessionState().apply(EmergencyInput.AutoProtectionStarted(1_000L)).appliedState()
+        val triggered = EmergencySessionState().apply(
+            EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, 1_000L)
+        ).appliedState()
+        val active = triggered.apply(EmergencyInput.AutoProtectionStarted(1_001L)).appliedState()
 
         assertEquals(1_000L, active.createdAtMillis)
-        assertEquals(1_000L, active.updatedAtMillis)
+        assertEquals(1_001L, active.updatedAtMillis)
         assertEquals(RiskLevel.HIGH, active.riskLevel)
     }
 
     private fun triggered(): EmergencySessionState =
         GuardStateMachine.reduceWithResult(
-            EmergencySessionState(sessionId = "incident-1", createdAtMillis = 1_000L),
+            GuardStateMachine.reduceWithResult(
+                EmergencySessionState(sessionId = "incident-1", createdAtMillis = 1_000L),
+                EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, 1_000L)
+            ).appliedState(),
+            EmergencyInput.AutoProtectionStarted(1_000L)
+        ).appliedState()
+
+    private fun triggeredOnly(): EmergencySessionState =
+        GuardStateMachine.reduceWithResult(
+            EmergencySessionState(sessionId = "incident-1"),
             EmergencyInput.SosTriggered(TriggerMethod.EMERGENCY_SOS, 1_000L)
         ).appliedState()
 

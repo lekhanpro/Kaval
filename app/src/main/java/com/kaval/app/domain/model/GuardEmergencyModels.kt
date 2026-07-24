@@ -698,7 +698,7 @@ object GuardStateMachine {
         input: EmergencyInput
     ): EmergencySessionState = when (input) {
         is EmergencyInput.SosTriggered -> EmergencySessionState(
-            lifecycle = IncidentLifecycle.AUTO_PROTECTION,
+            lifecycle = IncidentLifecycle.TRIGGERED,
             triggerMethod = input.triggerMethod,
             riskLevel = RiskLevel.HIGH,
             communication = CommunicationState(guardianAlertStatus = AlertDeliveryStatus.QUEUED),
@@ -710,16 +710,25 @@ object GuardStateMachine {
             voiceOutputAllowed = false
         )
 
-        is EmergencyInput.AutoProtectionStarted -> EmergencySessionState(
+        is EmergencyInput.AutoProtectionStarted -> state.copy(
             lifecycle = IncidentLifecycle.AUTO_PROTECTION,
-            triggerMethod = TriggerMethod.SAFETY_ASSIST,
-            riskLevel = RiskLevel.HIGH,
-            communication = CommunicationState(guardianAlertStatus = AlertDeliveryStatus.QUEUED),
-            location = EmergencyLocation(status = EmergencyLocationStatus.ACQUIRING),
-            currentPromptId = "active_status",
-            createdAtMillis = input.timestamp,
+            triggerMethod = state.triggerMethod ?: TriggerMethod.SAFETY_ASSIST,
+            riskLevel = maxOf(state.riskLevel, RiskLevel.HIGH),
+            communication = state.communication.copy(
+                guardianAlertStatus = when (state.communication.guardianAlertStatus) {
+                    AlertDeliveryStatus.NOT_STARTED -> AlertDeliveryStatus.QUEUED
+                    else -> state.communication.guardianAlertStatus
+                }
+            ),
+            location = if (state.location.status == EmergencyLocationStatus.UNKNOWN) {
+                EmergencyLocation(status = EmergencyLocationStatus.ACQUIRING)
+            } else {
+                state.location
+            },
+            currentPromptId = state.currentPromptId ?: "active_status",
+            createdAtMillis = state.createdAtMillis.takeIf { it > 0L } ?: input.timestamp,
             updatedAtMillis = input.timestamp,
-            interactionPromptPresentedAtMillis = input.timestamp,
+            interactionPromptPresentedAtMillis = state.interactionPromptPresentedAtMillis ?: input.timestamp,
             voiceOutputAllowed = false
         )
 
@@ -912,8 +921,9 @@ object GuardStateMachine {
             return TransitionRejectionReason.TERMINAL_SESSION_CLOSED
         }
         return when (input) {
-            is EmergencyInput.SosTriggered,
-            is EmergencyInput.AutoProtectionStarted -> validateSessionStart(state)
+            is EmergencyInput.SosTriggered -> validateSessionStart(state)
+
+            is EmergencyInput.AutoProtectionStarted -> validateAutoProtectionStart(state)
 
             is EmergencyInput.StabilisationReached -> {
                 if (input.evidence in stabilisationEvidence) null
@@ -948,6 +958,13 @@ object GuardStateMachine {
 
     private fun validateSessionStart(state: EmergencySessionState): TransitionRejectionReason? =
         if (state.lifecycle == IncidentLifecycle.IDLE) null else TransitionRejectionReason.DUPLICATE_SESSION_TRIGGER
+
+    private fun validateAutoProtectionStart(state: EmergencySessionState): TransitionRejectionReason? =
+        when (state.lifecycle) {
+            IncidentLifecycle.IDLE,
+            IncidentLifecycle.TRIGGERED -> null
+            else -> TransitionRejectionReason.DUPLICATE_SESSION_TRIGGER
+        }
 
     private fun validateRiskReduction(
         state: EmergencySessionState,
