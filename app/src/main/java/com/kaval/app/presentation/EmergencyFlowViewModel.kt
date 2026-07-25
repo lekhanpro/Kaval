@@ -10,11 +10,14 @@ import com.kaval.app.domain.model.AlertDeliveryStatus
 import com.kaval.app.domain.model.EmergencyInput
 import com.kaval.app.domain.model.EmergencyLocation
 import com.kaval.app.domain.model.EmergencyLocationStatus
+import com.kaval.app.domain.model.EmergencyOutputPolicy
 import com.kaval.app.domain.model.EmergencySessionState
 import com.kaval.app.domain.model.GuardStateMachine
 import com.kaval.app.domain.model.HazardType
 import com.kaval.app.domain.model.ImmediateNeed
+import com.kaval.app.domain.model.IncidentLifecycle
 import com.kaval.app.domain.model.InteractionMode
+import com.kaval.app.domain.model.RiskLevel
 import com.kaval.app.domain.model.SafetyAnswer
 import com.kaval.app.domain.model.TransitionResult
 import com.kaval.app.domain.model.TriggerMethod
@@ -31,12 +34,22 @@ data class EmergencyFlowUiState(
     val session: EmergencySessionState = EmergencySessionState(),
     val responseSeconds: Int = 15,
     val closureHoldSeconds: Int = 0
-)
+) {
+    /**
+     * Which output channels the current interaction mode permits. Derived, not
+     * stored, so it cannot go stale or be lost across screen recreation.
+     */
+    val outputPolicy: EmergencyOutputPolicy
+        get() = EmergencyOutputPolicy.forSession(session)
+}
 
 class EmergencyFlowViewModel(
     application: Application,
-    private val savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle,
+    private val timeSource: () -> Long = { System.currentTimeMillis() }
 ) : AndroidViewModel(application) {
+    private fun now(): Long = timeSource()
+
     private val repository = (application as KavalApplication).repository
     private val mutableState = MutableStateFlow(
         EmergencyFlowUiState(
@@ -181,10 +194,10 @@ class EmergencyFlowViewModel(
                 delay(1_000)
                 val next = mutableState.value.responseSeconds - 1
                 mutableState.update { it.copy(responseSeconds = next) }
-                if (next == 0 && mutableState.value.session.interactionMode == InteractionMode.UNKNOWN) {
-                    dispatch(EmergencyInput.NoResponseTimeout(now()))
-                    break
-                }
+            }
+            // Check if timeout should trigger after countdown completes
+            if (mutableState.value.session.interactionMode == InteractionMode.UNKNOWN) {
+                dispatch(EmergencyInput.NoResponseTimeout(now()))
             }
         }
     }
@@ -223,8 +236,23 @@ class EmergencyFlowViewModel(
 
     private fun restoreSession(): EmergencySessionState? {
         val sessionId = savedStateHandle.get<String>(KEY_SESSION_ID) ?: return null
-        val timestamp = savedStateHandle.get<Long>(KEY_CREATED_AT) ?: now()
-        return createAutoProtectionSession(timestamp, sessionId)
+        val lifecycleStr = savedStateHandle.get<String>(KEY_LIFECYCLE) ?: return null
+        val interactionStr = savedStateHandle.get<String>(KEY_INTERACTION) ?: return null
+        val riskStr = savedStateHandle.get<String>(KEY_RISK) ?: return null
+        val timestamp = savedStateHandle.get<Long>(KEY_CREATED_AT) ?: return null
+
+        val lifecycle = runCatching { IncidentLifecycle.valueOf(lifecycleStr) }.getOrNull() ?: return null
+        val interaction = runCatching { InteractionMode.valueOf(interactionStr) }.getOrNull() ?: return null
+        val risk = runCatching { RiskLevel.valueOf(riskStr) }.getOrNull() ?: return null
+
+        // The reducer preserves sessionId, so rebuilding the base session keeps
+        // the restored identity; re-apply the persisted state on top of it.
+        return createAutoProtectionSession(timestamp, sessionId).copy(
+            lifecycle = lifecycle,
+            interactionMode = interaction,
+            riskLevel = risk,
+            updatedAtMillis = now()
+        )
     }
 
     private fun createAutoProtectionSession(
@@ -253,5 +281,3 @@ class EmergencyFlowViewModel(
         private const val KEY_CREATED_AT = "guard_created_at"
     }
 }
-
-private fun now(): Long = System.currentTimeMillis()

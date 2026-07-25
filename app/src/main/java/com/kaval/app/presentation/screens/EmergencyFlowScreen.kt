@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kaval.app.domain.model.ClosureStatus
 import com.kaval.app.domain.model.EmergencyLocationStatus
+import com.kaval.app.domain.model.EmergencyOutputPolicy
 import com.kaval.app.domain.model.EmergencySessionState
 import com.kaval.app.domain.model.GuardPlaybooks
 import com.kaval.app.domain.model.GuardResponse
@@ -75,6 +76,7 @@ fun EmergencyFlowScreen(
     onGuardianUpdate: (String, String) -> Unit,
     onSafe: () -> Unit,
     onStopRecording: () -> Unit,
+    onMinimise: () -> Unit = {},
     flowViewModel: EmergencyFlowViewModel = viewModel()
 ) {
     BackHandler(enabled = true) {}
@@ -321,7 +323,13 @@ private fun AutoProtectionStep(
     onCall112: () -> Unit
 ) {
     EmergencyCard {
-        Text("Can you safely use your phone?", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "Can you safely use your phone?",
+            color = Color.White,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.semantics { contentDescription = "Question: Can you safely use your phone?" }
+        )
         Text(
             "Guardian alerting and location updates have already started. Choose the safest way to continue.",
             color = EmergencyMuted,
@@ -329,15 +337,41 @@ private fun AutoProtectionStep(
         )
         LinearProgressIndicator(
             progress = { (15 - seconds).coerceIn(0, 15) / 15f },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = "Response timer: ${seconds} seconds remaining" },
             color = EmergencyAmber,
             trackColor = EmergencySurfaceRaised
         )
-        Text("Silent monitoring starts in ${seconds.coerceAtLeast(0)}s if there is no response.", color = EmergencyMuted, fontSize = 12.sp)
-        EmergencyButton("Yes", EmergencyGreen, onFull)
-        EmergencyButton("Only discreetly", EmergencyAmber, onDiscreet)
-        EmergencyButton("Stay silent", EmergencySurfaceRaised, onSilent)
-        EmergencyButton("Call 112", EmergencyRed, onCall112)
+        Text(
+            "Silent monitoring starts in ${seconds.coerceAtLeast(0)}s if there is no response.",
+            color = EmergencyMuted,
+            fontSize = 12.sp
+        )
+        EmergencyButton(
+            "Yes",
+            EmergencyGreen,
+            onFull,
+            modifier = Modifier.semantics { contentDescription = "Yes, I can safely use my phone" }
+        )
+        EmergencyButton(
+            "Only discreetly",
+            EmergencyAmber,
+            onDiscreet,
+            modifier = Modifier.semantics { contentDescription = "I can only use my phone discreetly" }
+        )
+        EmergencyButton(
+            "Stay silent",
+            EmergencySurfaceRaised,
+            onSilent,
+            modifier = Modifier.semantics { contentDescription = "I need to stay silent" }
+        )
+        EmergencyButton(
+            "Call 112",
+            EmergencyRed,
+            onCall112,
+            modifier = Modifier.semantics { contentDescription = "Call emergency services 112" }
+        )
         TextButton(onClick = onCannotRespond, modifier = Modifier.fillMaxWidth()) {
             Text("I cannot answer safely", color = EmergencyMuted)
         }
