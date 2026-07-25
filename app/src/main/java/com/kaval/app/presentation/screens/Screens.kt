@@ -107,7 +107,6 @@ import com.kaval.app.core.components.KavalSecondaryButton
 import com.kaval.app.core.components.KavalSectionHeader
 import com.kaval.app.core.components.KavalStatusBadge
 import com.kaval.app.core.components.QuickAction
-import com.kaval.app.core.components.ReadinessRow
 import com.kaval.app.core.components.SectionContainer
 import com.kaval.app.core.components.SectionDivider
 import com.kaval.app.core.components.SettingsRow
@@ -118,6 +117,7 @@ import com.kaval.app.domain.model.AppearanceSettings
 import com.kaval.app.domain.model.EmergencyAlert
 import com.kaval.app.domain.model.LocationPermissionLevel
 import com.kaval.app.domain.model.LocationStatus
+import com.kaval.app.domain.model.ReadinessItem
 import com.kaval.app.domain.model.TrustedContact
 import com.kaval.app.domain.model.UserProfile
 import com.kaval.app.presentation.KavalUiState
@@ -182,6 +182,11 @@ private fun KavalScreen(
 @Composable
 fun HomeScreen(
     state: KavalUiState,
+    readiness: List<ReadinessItem>,
+    readinessDialogVisible: Boolean,
+    onCheckReadiness: () -> Unit,
+    onDismissReadinessDialog: () -> Unit,
+    onFixReadiness: (ReadinessItem) -> Unit,
     onSos: () -> Unit,
     onSettings: () -> Unit,
     onFakeCall: () -> Unit,
@@ -192,6 +197,13 @@ fun HomeScreen(
     onBoarded: () -> Unit,
     onReached: () -> Unit
 ) {
+    if (readinessDialogVisible) {
+        ReadinessDialog(
+            items = readiness,
+            onDismiss = onDismissReadinessDialog,
+            onFix = onFixReadiness
+        )
+    }
     KavalScreen(onRefresh = onRefresh) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -211,33 +223,7 @@ fun HomeScreen(
         }
         item {
             SectionContainer {
-                ReadinessRow(
-                    "Location enabled",
-                    state.locationState.readinessLabel(),
-                    state.locationState.status == LocationStatus.LIVE || state.locationState.status == LocationStatus.APPROXIMATE,
-                    Icons.Default.LocationOn
-                )
-                SectionDivider()
-                ReadinessRow(
-                    "Guardians active",
-                    if (state.contacts.isEmpty()) "Add at least one trusted contact" else "${state.contacts.size} contact(s) configured",
-                    state.contacts.isNotEmpty(),
-                    Icons.Default.Person
-                )
-                SectionDivider()
-                ReadinessRow(
-                    "Live tracking ready",
-                    if (state.demoMode) "Demo mode blocks real guardian alerts" else "Guardian links can be shared during SOS",
-                    !state.demoMode,
-                    Icons.Default.Map
-                )
-                SectionDivider()
-                ReadinessRow(
-                    "SMS fallback ready",
-                    if (state.demoMode) "Turn off demo mode for real SMS" else "Ready after Android SMS permission",
-                    !state.demoMode,
-                    Icons.Default.Send
-                )
+                StatusRow(items = readiness, onCheckStatus = onCheckReadiness)
             }
         }
         item {
@@ -559,17 +545,6 @@ private fun com.kaval.app.domain.model.KavalLocation.accuracyLabel(): String {
 
 private fun openInGoogleMaps(context: android.content.Context, mapsLink: String) {
     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(mapsLink)))
-}
-
-private fun com.kaval.app.domain.model.KavalLocationState.readinessLabel(): String {
-    return when (status) {
-        LocationStatus.LIVE -> "Ready"
-        LocationStatus.APPROXIMATE -> "Approximate"
-        LocationStatus.STALE -> "Stale"
-        LocationStatus.WAITING_FOR_GPS -> "Waiting"
-        LocationStatus.PERMISSION_NEEDED -> "Permission needed"
-        LocationStatus.UNAVAILABLE -> "Unavailable"
-    }
 }
 
 private fun LocationStatus.displayLabel(): String {
