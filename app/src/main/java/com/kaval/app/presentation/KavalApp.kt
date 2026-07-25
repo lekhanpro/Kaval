@@ -1,8 +1,11 @@
 package com.kaval.app.presentation
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
@@ -43,6 +46,9 @@ import com.kaval.app.core.components.KavalBottomNavBar
 import com.kaval.app.core.theme.KavalColors
 import com.kaval.app.core.theme.KavalTheme
 import com.kaval.app.domain.model.LocationPermissionLevel
+import com.kaval.app.domain.model.ReadinessCheck
+import com.kaval.app.domain.model.ReadinessFix
+import com.kaval.app.domain.model.ReadinessItem
 import com.kaval.app.presentation.navigation.KavalRoutes
 import com.kaval.app.presentation.screens.ActivityLogScreen
 import com.kaval.app.presentation.screens.AppearanceScreen
@@ -72,10 +78,13 @@ import com.kaval.app.service.KavalForegroundService
 fun KavalApp(
     viewModel: AppViewModel = viewModel(),
     sosViewModel: SosViewModel = viewModel(),
+    readinessViewModel: ReadinessViewModel = viewModel(),
     openEmergencyIncidentId: Long? = null,
     onEmergencyIntentConsumed: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val readiness by readinessViewModel.items.collectAsStateWithLifecycle()
+    val readinessDialogVisible by readinessViewModel.dialogVisible.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -139,6 +148,31 @@ fun KavalApp(
             return
         }
         navController.navigate(KavalRoutes.JourneySearch)
+    }
+
+    /** Sends "Fix now" to the screen or system setting that can actually resolve the problem. */
+    fun applyReadinessFix(item: ReadinessItem) {
+        readinessViewModel.dismissDialog()
+        when (item.fix) {
+            ReadinessFix.APP_PERMISSION_SETTINGS ->
+                if (item.check == ReadinessCheck.LOCATION) {
+                    beginLocationPermissionFlow()
+                } else {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                    )
+                }
+            ReadinessFix.LOCATION_SOURCE_SETTINGS ->
+                context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            ReadinessFix.GUARDIAN_SETUP -> navController.navigate(KavalRoutes.Contacts)
+            ReadinessFix.SEND_TEST_ALERT -> navController.navigate(KavalRoutes.TestSos)
+            ReadinessFix.RETRY_TRACKING_UPLOAD -> navController.navigate(KavalRoutes.GuardianSettings)
+            // "No signal" has no settings screen — the dialog already named the cause.
+            ReadinessFix.NONE -> Unit
+        }
     }
 
     fun navigateBack() {
@@ -267,10 +301,18 @@ fun KavalApp(
                 composable(KavalRoutes.Home) {
                     HomeScreen(
                         state = state,
+                        readiness = readiness,
+                        readinessDialogVisible = readinessDialogVisible,
+                        onCheckReadiness = { readinessViewModel.checkStatus() },
+                        onDismissReadinessDialog = readinessViewModel::dismissDialog,
+                        onFixReadiness = { applyReadinessFix(it) },
                         onSos = { navController.navigate(KavalRoutes.Countdown) },
                         onSettings = { navController.navigate(KavalRoutes.Settings) },
                         onFakeCall = { navController.navigate(KavalRoutes.FakeCall) },
-                        onRefresh = viewModel::refreshLocation,
+                        onRefresh = {
+                            viewModel.refreshLocation()
+                            readinessViewModel.refresh()
+                        },
                         onGuardianModeChange = viewModel::setGuardianMode,
                         onPassiveSafetyChange = viewModel::setPassiveSafety,
                         onStartJourney = { openJourneySearch() },
