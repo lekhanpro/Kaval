@@ -173,6 +173,7 @@ fun EmergencyFlowScreen(
                     flow.session.interactionMode == InteractionMode.UNRESPONSIVE -> {
                     item {
                         SilentPassiveStep(
+                            outputPolicy = flow.outputPolicy,
                             onCall112 = {
                                 flowViewModel.markCallUiOpened()
                                 context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112")))
@@ -184,7 +185,8 @@ fun EmergencyFlowScreen(
                                     "User cannot safely interact. Keep monitoring live location and consider calling 112."
                                 )
                             },
-                            onClosure = flowViewModel::requestClosure
+                            onClosure = flowViewModel::requestClosure,
+                            onMinimise = onMinimise
                         )
                     }
                 }
@@ -472,20 +474,35 @@ private fun ApprovedInstructionStep(
 
 @Composable
 private fun SilentPassiveStep(
+    outputPolicy: EmergencyOutputPolicy,
     onCall112: () -> Unit,
     onDanger: () -> Unit,
-    onClosure: () -> Unit
+    onClosure: () -> Unit,
+    onMinimise: () -> Unit
 ) {
     EmergencyCard {
-        Text("Silent monitoring active", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text(
-            "No more questions will be asked. Location sharing and guardian alert status stay active.",
+            if (outputPolicy.isFullySilent) "Silent monitoring active" else "Discreet mode active",
+            color = Color.White,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            if (outputPolicy.nonessentialQuestionsAllowed)
+                "Minimal alerts. Location sharing and guardian alerts remain active."
+            else
+                "No more questions will be asked. Location sharing and guardian alert status stay active.",
             color = EmergencyMuted,
             lineHeight = 20.sp
         )
         EmergencyButton("Call 112", EmergencyRed, onCall112)
         EmergencyButton("Danger is increasing", EmergencyRed, onDanger)
         EmergencyButton("Request safe closure", EmergencySurfaceRaised, onClosure)
+        if (outputPolicy.isFullySilent) {
+            TextButton(onClick = onMinimise, modifier = Modifier.fillMaxWidth()) {
+                Text("Minimise screen", color = EmergencyMuted)
+            }
+        }
     }
 }
 
