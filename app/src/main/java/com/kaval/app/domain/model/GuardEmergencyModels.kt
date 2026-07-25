@@ -698,6 +698,7 @@ object GuardStateMachine {
         input: EmergencyInput
     ): EmergencySessionState = when (input) {
         is EmergencyInput.SosTriggered -> EmergencySessionState(
+            sessionId = state.sessionId,
             lifecycle = IncidentLifecycle.TRIGGERED,
             triggerMethod = input.triggerMethod,
             riskLevel = RiskLevel.HIGH,
