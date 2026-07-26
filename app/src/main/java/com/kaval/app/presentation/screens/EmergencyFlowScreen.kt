@@ -243,7 +243,6 @@ fun EmergencyFlowScreen(
                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
                                 }
                             },
-                            onCannot = flowViewModel::cannotRespondSafely,
                             onDanger = {
                                 flowViewModel.dangerWorsening()
                                 onGuardianUpdate(
@@ -251,7 +250,7 @@ fun EmergencyFlowScreen(
                                     "Danger increased during GUARD guidance. Monitor location and call immediately if needed."
                                 )
                             },
-                            onStable = flowViewModel::markStabilising
+                            onResponse = flowViewModel::respondToInstruction
                         )
                     }
                 }
@@ -449,9 +448,8 @@ private fun HazardBlockedStep(
 private fun ApprovedInstructionStep(
     session: EmergencySessionState,
     onDirections: () -> Unit,
-    onCannot: () -> Unit,
     onDanger: () -> Unit,
-    onStable: () -> Unit
+    onResponse: (GuardResponse) -> Unit
 ) {
     val instruction = session.currentInstruction ?: GuardPlaybooks.firstInstructionFor(session.guidanceMode)
     EmergencyCard {
@@ -460,15 +458,26 @@ private fun ApprovedInstructionStep(
         Text("Instruction source: approved local playbook ${instruction.playbookId}", color = EmergencyMuted, fontSize = 12.sp)
         instruction.availableResponses.take(4).forEach { response ->
             when (response) {
-                GuardResponse.START_DIRECTIONS -> EmergencyButton("Start directions", EmergencyGreen, onDirections)
-                GuardResponse.CANNOT_DO_THIS -> EmergencyButton("I cannot do this", EmergencySurfaceRaised, onCannot)
+                GuardResponse.START_DIRECTIONS -> EmergencyButton("Start directions", EmergencyGreen, onClick = {
+                    onDirections()
+                    onResponse(GuardResponse.START_DIRECTIONS)
+                })
+                GuardResponse.CANNOT_DO_THIS -> EmergencyButton("I cannot do this", EmergencySurfaceRaised, onClick = {
+                    onResponse(GuardResponse.CANNOT_DO_THIS)
+                })
                 GuardResponse.DANGER_INCREASING -> EmergencyButton("Danger is increasing", EmergencyRed, onDanger)
-                GuardResponse.CONTINUE_MONITORING -> EmergencyButton("Continue monitoring", EmergencyGreen, onStable)
-                GuardResponse.WITH_SAFE_PERSON -> EmergencyButton("I am with someone safe", EmergencyGreen, onStable)
+                GuardResponse.CONTINUE_MONITORING -> EmergencyButton("Continue monitoring", EmergencyGreen, onClick = {
+                    onResponse(GuardResponse.CONTINUE_MONITORING)
+                })
+                GuardResponse.WITH_SAFE_PERSON -> EmergencyButton("I am with someone safe", EmergencyGreen, onClick = {
+                    onResponse(GuardResponse.WITH_SAFE_PERSON)
+                })
                 GuardResponse.HOLD_TO_END_SOS -> Unit
             }
         }
-        EmergencyButton("I reached a safer place", EmergencyGreen, onStable)
+        EmergencyButton("I reached a safer place", EmergencyGreen, onClick = {
+            onResponse(GuardResponse.WITH_SAFE_PERSON)
+        })
     }
 }
 
