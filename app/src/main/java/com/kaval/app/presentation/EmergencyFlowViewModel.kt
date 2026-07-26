@@ -12,6 +12,8 @@ import com.kaval.app.domain.model.EmergencyLocation
 import com.kaval.app.domain.model.EmergencyLocationStatus
 import com.kaval.app.domain.model.EmergencyOutputPolicy
 import com.kaval.app.domain.model.EmergencySessionState
+import com.kaval.app.domain.model.GuardPlaybooks
+import com.kaval.app.domain.model.GuardResponse
 import com.kaval.app.domain.model.GuardStateMachine
 import com.kaval.app.domain.model.HazardType
 import com.kaval.app.domain.model.ImmediateNeed
@@ -127,6 +129,32 @@ class EmergencyFlowViewModel(
 
     fun reportHazard(hazard: HazardType, answer: SafetyAnswer) {
         dispatch(EmergencyInput.HazardReported(hazard, answer, now()))
+    }
+
+    /**
+     * Stage 10: route an instruction-response tap.
+     *
+     * If the approved playbook defines a progression edge for this response,
+     * advance one step deterministically. Otherwise fall back to the
+     * pre-Stage-10 behaviour so non-ESCAPE playbooks are unchanged.
+     */
+    fun respondToInstruction(response: GuardResponse) {
+        val session = mutableState.value.session
+        val hasEdge = GuardPlaybooks.nextInstructionAfterResponse(
+            session.currentInstructionId,
+            response,
+            session.activeHazards
+        ) != null
+        if (hasEdge) {
+            dispatch(EmergencyInput.InstructionResponded(response, now()))
+            return
+        }
+        when (response) {
+            GuardResponse.CANNOT_DO_THIS -> cannotRespondSafely()
+            GuardResponse.CONTINUE_MONITORING,
+            GuardResponse.WITH_SAFE_PERSON -> markStabilising()
+            else -> dispatch(EmergencyInput.InstructionResponded(response, now()))
+        }
     }
 
     fun cannotRespondSafely() {

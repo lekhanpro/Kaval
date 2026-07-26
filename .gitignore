@@ -26,3 +26,13 @@ secrets.properties
 
 # Local emulator diagnostics
 emulator*.log
+
+# Local agent/IDE session config
+.claude/
+.kiro/
+
+# Supabase CLI cache
+supabase/.temp/
+
+# Stale repo snapshot (pending deletion)
+Kaval-main/

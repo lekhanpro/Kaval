@@ -511,6 +511,11 @@ sealed interface EmergencyInput {
         val timestamp: Long
     ) : EmergencyInput
 
+    data class InstructionResponded(
+        val response: GuardResponse,
+        val timestamp: Long
+    ) : EmergencyInput
+
     data class LocationUpdated(
         val location: EmergencyLocation,
         val timestamp: Long
@@ -588,6 +593,44 @@ object GuardPlaybooks {
             availableResponses = listOf(
                 GuardResponse.START_DIRECTIONS,
                 GuardResponse.CANNOT_DO_THIS,
+                GuardResponse.DANGER_INCREASING
+            )
+        ),
+        GuardInstruction(
+            id = "escape_keep_moving",
+            playbookId = "escape_v1",
+            text = "Keep moving toward that place. Stay where other people can see you.",
+            blockedByHazards = setOf(
+                HazardType.FIRE,
+                HazardType.SMOKE,
+                HazardType.GAS_OR_FUEL,
+                HazardType.MOVING_TRAFFIC,
+                HazardType.VIOLENCE,
+                HazardType.WEAPONS
+            ),
+            availableResponses = listOf(
+                GuardResponse.CONTINUE_MONITORING,
+                GuardResponse.CANNOT_DO_THIS,
+                GuardResponse.DANGER_INCREASING
+            )
+        ),
+        GuardInstruction(
+            id = "escape_arrived_stay",
+            playbookId = "escape_v1",
+            text = "Stay inside among people and keep your phone with you.",
+            availableResponses = listOf(
+                GuardResponse.WITH_SAFE_PERSON,
+                GuardResponse.CONTINUE_MONITORING,
+                GuardResponse.DANGER_INCREASING
+            )
+        ),
+        GuardInstruction(
+            id = "escape_hold_position",
+            playbookId = "escape_v1",
+            text = "Stop. Stay where you are, keep other people in sight, and keep monitoring active.",
+            availableResponses = listOf(
+                GuardResponse.CONTINUE_MONITORING,
+                GuardResponse.WITH_SAFE_PERSON,
                 GuardResponse.DANGER_INCREASING
             )
         ),
@@ -679,6 +722,36 @@ object GuardPlaybooks {
             GuidanceMode.STRANDED, GuidanceMode.NONE -> listOf(HazardType.UNKNOWN_HAZARD)
         }
         return candidates.firstOrNull { it !in hazards }
+    }
+
+    /**
+     * Stage 10: deterministic ESCAPE step progression.
+     *
+     * Maps (current instruction, tapped response) to the next approved
+     * instruction id. Every edge is version-controlled here — no generated
+     * text can extend or reorder the flow. Responses without an entry keep
+     * the current instruction, and non-ESCAPE playbooks are untouched
+     * (single-instruction behaviour is unchanged for them in this stage).
+     */
+    private val escapeProgression: Map<Pair<String, GuardResponse>, String> = mapOf(
+        ("escape_public_place" to GuardResponse.START_DIRECTIONS) to "escape_keep_moving",
+        // "I cannot do this" → conservative hold, never a push forward.
+        ("escape_public_place" to GuardResponse.CANNOT_DO_THIS) to "escape_hold_position",
+        ("escape_keep_moving" to GuardResponse.CONTINUE_MONITORING) to "escape_arrived_stay",
+        ("escape_keep_moving" to GuardResponse.CANNOT_DO_THIS) to "escape_hold_position",
+        ("escape_arrived_stay" to GuardResponse.CONTINUE_MONITORING) to "escape_arrived_stay"
+    )
+
+    fun nextInstructionAfterResponse(
+        currentInstructionId: String?,
+        response: GuardResponse,
+        hazards: Map<HazardType, SafetyAnswer>
+    ): GuardInstruction? {
+        val currentId = currentInstructionId ?: return null
+        val nextId = escapeProgression[currentId to response] ?: return null
+        val next = instructionById(nextId) ?: return null
+        val blocked = next.blockedByHazards.any { hazards[it] != null && hazards[it] != SafetyAnswer.NO }
+        return if (blocked) null else next
     }
 }
 
@@ -788,6 +861,8 @@ object GuardStateMachine {
                 updatedAtMillis = input.timestamp
             )
         }
+
+        is EmergencyInput.InstructionResponded -> reduceInstructionResponse(state, input)
 
         is EmergencyInput.LocationUpdated -> state.copy(
             location = input.location,
@@ -997,8 +1072,36 @@ object GuardStateMachine {
         RiskChangeEvidence.VERIFIED_HANDOVER_COMPLETED
     )
 
-    private fun guidanceFor(need: ImmediateNeed): GuidanceMode = when (need) {
-        ImmediateNeed.MOVE_AWAY -> GuidanceMode.ESCAPE
+    /**
+     * Stage 10: advance the approved playbook one step per user response.
+     *
+     * Only [GuardPlaybooks.nextInstructionAfterResponse] can choose the next
+     * instruction, so progression is deterministic and hazard-gated. Responses
+     * with no defined edge leave the instruction unchanged. DANGER_INCREASING
+     * and CANNOT_DO_THIS-without-an-edge are routed through their dedicated
+     * inputs by the caller, not here.
+     */
+    private fun reduceInstructionResponse(
+        state: EmergencySessionState,
+        input: EmergencyInput.InstructionResponded
+    ): EmergencySessionState {
+        val next = GuardPlaybooks.nextInstructionAfterResponse(
+            currentInstructionId = state.currentInstructionId,
+            response = input.response,
+            hazards = state.activeHazards
+        ) ?: return state.copy(
+            lastUserInteractionAtMillis = input.timestamp,
+            updatedAtMillis = input.timestamp
+        )
+        return state.copy(
+            currentInstructionId = next.id,
+            currentPromptId = "instruction",
+            lastUserInteractionAtMillis = input.timestamp,
+            updatedAtMillis = input.timestamp
+        )
+    }
+
+    private fun guidanceFor(need: ImmediateNeed): GuidanceMode = when (need) {        ImmediateNeed.MOVE_AWAY -> GuidanceMode.ESCAPE
         ImmediateNeed.CANNOT_MOVE -> GuidanceMode.TRAPPED
         ImmediateNeed.INJURY_HELP -> GuidanceMode.MEDICAL
         ImmediateNeed.MONITOR_ONLY -> GuidanceMode.STRANDED
