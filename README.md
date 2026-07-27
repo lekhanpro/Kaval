@@ -271,33 +271,6 @@ Design expectations:
 
 ---
 
-## Contributing
-
-Contributions should improve:
-
-- Safety reliability
-- Honest failure handling
-- Guardian clarity
-- Test coverage
-- Accessibility
-- Privacy protection
-- Documentation accuracy
-
-Before opening a pull request, include:
-
-```text
-1. What changed
-2. Why it matters for safety
-3. What was tested
-4. What remains unknown
-5. Screenshots or logs when relevant
-6. Physical-device test result if safety-critical
-```
-
-No safety-critical pull request should be accepted based only on UI screenshots.
-
----
-
 ## Security
 
 Please do not publicly disclose security issues through GitHub issues.
