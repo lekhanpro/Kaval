@@ -1,0 +1,85 @@
+name: Feature request
+description: Suggest a capability or improvement for Kaval
+title: "[Feature]: "
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check [docs/FEATURE_ROADMAP.md](https://github.com/manasvi-0523/Kaval/blob/main/docs/FEATURE_ROADMAP.md)
+        and [docs/PROJECT_STATUS.md](https://github.com/manasvi-0523/Kaval/blob/main/docs/PROJECT_STATUS.md)
+        first — the idea may already be planned or deliberately excluded.
+
+        Kaval is safety-critical, so a feature also has to be honest about its
+        own failure modes. A request that requires the app to imply help is
+        active without proof will not be accepted.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What safety problem does this solve?
+      description: Describe the real situation a user would be in.
+      placeholder: When I get into a cab at night I want the vehicle number shared before I board.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+      description: What should the app do, step by step?
+    validations:
+      required: true
+
+  - type: textarea
+    id: failure-modes
+    attributes:
+      label: How should it behave when it fails?
+      description: >
+        What should the user see if permission is denied, the network is down,
+        GPS is unavailable, or the backend is unreachable? Kaval must show these
+        honestly rather than hiding them.
+      placeholder: If the share fails, show "Not sent" rather than a success tick.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - "SOS flow"
+        - "Trusted contacts and guardians"
+        - "Location / Map"
+        - "Live guardian tracking"
+        - "Guardian web page"
+        - "Journey mode"
+        - "Discreet tools (fake call, decoy, quick exit)"
+        - "Audio evidence"
+        - "Situation guidance"
+        - "Helplines"
+        - "Settings / accessibility"
+        - "Other"
+      default: 0
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Anything you have already ruled out, and why.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked the roadmap and existing issues for this idea.
+          required: true
+        - label: This does not require the app to claim an unverified emergency outcome.
+          required: true
+        - label: I agree to follow this project's Code of Conduct.
+          required: true

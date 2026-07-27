@@ -1,0 +1,128 @@
+name: Safety behaviour report
+description: Kaval claimed something it could not prove, or hid a real failure
+title: "[Safety]: "
+labels: ["safety", "priority-high", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Kaval's core rule is:
+
+        > Never tell the user or guardian that help is active unless the app can prove it.
+
+        Use this template when the app broke that rule. These reports are
+        treated as higher priority than ordinary bugs, because a person can
+        believe help is coming when it is not.
+
+        If the problem also has a security impact (a leaked tracking token, for
+        example), please report it privately instead — see
+        [SECURITY.md](https://github.com/manasvi-0523/Kaval/blob/main/.github/SECURITY.md).
+
+  - type: dropdown
+    id: violation
+    attributes:
+      label: What kind of false state did you see?
+      options:
+        - "Showed success for an action that failed"
+        - "Showed success for an action with unknown outcome"
+        - "Showed a stale or inaccurate location as current"
+        - "Showed live tracking when no session existed"
+        - "Included a guardian link that did not work"
+        - "Claimed emergency services were contacted"
+        - "Treated silence or a timeout as safety"
+        - "Treated guardian acknowledgement as the user being safe"
+        - "Closed an emergency session without positive evidence"
+        - "Described rule-based guidance as AI"
+        - "Other"
+      default: 0
+    validations:
+      required: true
+
+  - type: textarea
+    id: claimed
+    attributes:
+      label: What did the app say or show?
+      description: Quote the exact on-screen text if you can, or attach a screenshot.
+      placeholder: The incident log showed "Alert sent to 2 contacts".
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: What actually happened?
+      description: How do you know the claim was untrue?
+      placeholder: Neither contact received an SMS. logcat showed result code 0 and smsStatus = failed.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: conditions
+    attributes:
+      label: Which condition triggered it?
+      description: Select the closest match. These are the conditions Kaval is meant to handle honestly.
+      options:
+        - "SMS permission denied"
+        - "No SIM or SMS send failure"
+        - "GPS unavailable or stale"
+        - "Weak or no network"
+        - "Background service stopped or was killed"
+        - "Supabase or backend unreachable"
+        - "Guardian link creation failed"
+        - "Normal conditions, no obvious failure"
+        - "Other / not sure"
+      default: 8
+    validations:
+      required: true
+
+  - type: dropdown
+    id: demo-mode
+    attributes:
+      label: Demo Mode
+      options:
+        - "ON"
+        - "OFF"
+        - "Not sure"
+      default: 2
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Device and Android version
+      placeholder: Pixel 8, Android 15
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant `adb logcat` output. Remove phone numbers and coordinates first.
+      render: shell
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I removed personal data (phone numbers, addresses, coordinates) from logs and screenshots.
+          required: true
+        - label: I agree to follow this project's Code of Conduct.
+          required: true

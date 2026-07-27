@@ -1,12 +1,23 @@
-# Kaval
+<div align="center">
 
-![Platform](https://img.shields.io/badge/platform-Android-green)
-![Language](https://img.shields.io/badge/language-Kotlin-blue)
-![UI](https://img.shields.io/badge/UI-Jetpack%20Compose-purple)
-![Status](https://img.shields.io/badge/status-functional%20prototype%20under%20validation-orange)
-![Focus](https://img.shields.io/badge/focus-safety--critical-red)
+<img src=".github/assets/kaval-mark.svg" width="128" height="128" alt="Kaval">
 
-**Kaval** is a safety-first Android emergency response app built for trusted guardian alerts, live location visibility, and truthful SOS state handling.
+<h1>Kaval</h1>
+
+<p><strong>A safety-first Android emergency response app built for trusted guardian alerts, live location visibility, and truthful SOS state handling.</strong></p>
+
+<p>
+  <a href="https://github.com/manasvi-0523/Kaval/actions/workflows/ci.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/manasvi-0523/Kaval/ci.yml?branch=main&style=flat-square&label=build"></a>
+  <a href="https://kotlinlang.org"><img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.0.20-7F52FF?style=flat-square&logo=kotlin&logoColor=white"></a>
+  <a href="https://developer.android.com/jetpack/compose"><img alt="Jetpack Compose" src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=flat-square&logo=android&logoColor=white"></a>
+  <a href="https://developer.android.com"><img alt="Android" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/manasvi-0523/Kaval?style=flat-square"></a>
+  <a href="#current-feature-status"><img alt="Status" src="https://img.shields.io/badge/status-prototype%20under%20validation-orange?style=flat-square"></a>
+</p>
+
+</div>
+
+---
 
 Kaval is built around one principle:
 
@@ -84,7 +95,7 @@ Design rules:
 - If the user marks themselves safe, tracking and recording must stop.
 - If a feature needs physical validation, it must be marked as under validation.
 
-The goal is not to look complete.  
+The goal is not to look complete.
 The goal is to be reliable, truthful, and testable during real emergency conditions.
 
 ---
@@ -117,6 +128,7 @@ flowchart LR
 ```
 
 ---
+
 ## Emergency State Model
 
 ```mermaid
@@ -147,6 +159,7 @@ stateDiagram-v2
 ```
 
 ---
+
 ## Tech Stack
 
 ### Android App
@@ -215,8 +228,8 @@ stateDiagram-v2
 ### Clone and Build
 
 ```bash
-git clone https://github.com/your-username/kaval.git
-cd kaval
+git clone https://github.com/manasvi-0523/Kaval.git
+cd Kaval
 ./gradlew assembleDebug --no-daemon
 ```
 
@@ -226,7 +239,7 @@ On Windows:
 .\gradlew.bat assembleDebug --no-daemon
 ```
 
-A successful build only proves that the project compiles.  
+A successful build only proves that the project compiles.
 It does not prove that SOS, SMS, GPS, live tracking, or guardian alerts work in real conditions.
 
 ### Environment Configuration
@@ -239,6 +252,21 @@ SUPABASE_ANON_KEY
 GUARDIAN_WEB_BASE_URL
 MAPTILER_KEY
 ```
+
+<details>
+<summary>Where these values go</summary>
+
+These belong in the repository's uncommitted `local.properties`, never in version control.
+See [docs/LIVE_TRACKING_SETUP.md](docs/LIVE_TRACKING_SETUP.md) for the full Supabase and
+guardian-web deployment procedure.
+
+Never place the Supabase `service_role` key in the Android app, `local.properties`, the
+guardian website, or GitHub. It belongs only in server-side secrets.
+
+</details>
+
+---
+
 ## Safety Validation
 
 A safety feature is not considered complete until it passes a physical-device test.
@@ -253,6 +281,23 @@ Trusted contacts: At least 2 real numbers
 Network: Wi-Fi and mobile data
 Guardian device: Separate phone or browser
 ```
+
+---
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) | What is implemented, simulated, and pending |
+| [docs/PHASE_GATE_STATUS.md](docs/PHASE_GATE_STATUS.md) | Which phases have actually passed their gates |
+| [docs/state-machine.md](docs/state-machine.md) | Full GUARD emergency state machine |
+| [docs/LIVE_TRACKING_SETUP.md](docs/LIVE_TRACKING_SETUP.md) | Supabase and guardian web deployment |
+| [docs/UI_DESIGN_SYSTEM.md](docs/UI_DESIGN_SYSTEM.md) | Visual language and colour logic |
+| [docs/HELPLINE_SOURCES.md](docs/HELPLINE_SOURCES.md) | Helpline numbers and their verification record |
+| [AGENTS.md](AGENTS.md) | Engineering rules for contributors and agents |
+
+---
+
 ## Privacy and Ethics
 
 Kaval handles sensitive emergency data.
@@ -276,6 +321,7 @@ Design expectations:
 Please do not publicly disclose security issues through GitHub issues.
 
 If you find a vulnerability, report it privately through the project maintainer contact channel.
+See [SECURITY.md](.github/SECURITY.md) for the reporting process.
 
 Security-sensitive areas include:
 
@@ -288,3 +334,23 @@ Security-sensitive areas include:
 - API key handling
 
 ---
+
+## Contributing
+
+Kaval is safety-critical software. Read [AGENTS.md](AGENTS.md) and
+[.github/CONTRIBUTING.md](.github/CONTRIBUTING.md) before opening a pull request —
+they define rules that a normal app would not need, such as never presenting an
+unverified state as success.
+
+- [Report a bug](https://github.com/manasvi-0523/Kaval/issues/new?template=bug_report.yml)
+- [Report a safety-behaviour failure](https://github.com/manasvi-0523/Kaval/issues/new?template=safety_report.yml)
+- [Request a feature](https://github.com/manasvi-0523/Kaval/issues/new?template=feature_request.yml)
+
+---
+
+## License
+
+[MIT](LICENSE) © 2026 Kaval
+
+Kaval is not a replacement for official emergency services. In an emergency, call your
+local emergency number directly.

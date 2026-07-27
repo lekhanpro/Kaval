@@ -1,0 +1,124 @@
+name: Bug report
+description: Report something that is broken or behaving unexpectedly
+title: "[Bug]: "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a report. Please search existing
+        issues first to avoid duplicates.
+
+        If the bug is that Kaval **claimed something it could not prove** —
+        an SMS shown as sent when it failed, tracking shown as live when it is
+        not — please use the **Safety behaviour report** template instead.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+      placeholder: Tapping I am safe left the foreground service notification visible.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of the app is affected?
+      options:
+        - "SOS flow"
+        - "Trusted contacts"
+        - "SMS alert"
+        - "Location / Map"
+        - "Live guardian tracking"
+        - "Guardian web page"
+        - "Audio evidence"
+        - "Situation guidance"
+        - "Journey mode"
+        - "Helplines"
+        - "Settings / Profile"
+        - "Build or tooling"
+        - "Other / not sure"
+      default: 0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: demo-mode
+    attributes:
+      label: Demo Mode
+      description: Demo Mode is ON by default and blocks real SMS.
+      options:
+        - "ON"
+        - "OFF"
+        - "Not sure"
+      default: 2
+    validations:
+      required: true
+
+  - type: dropdown
+    id: android-version
+    attributes:
+      label: Android version
+      options:
+        - "Android 16"
+        - "Android 15"
+        - "Android 14"
+        - "Android 13"
+        - "Android 12"
+        - "Android 11 or older"
+      default: 1
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      description: Physical device or emulator.
+      placeholder: Pixel 8, or Android Studio emulator
+    validations:
+      required: true
+
+  - type: input
+    id: build
+    attributes:
+      label: Build or commit
+      description: The commit SHA or branch you built from.
+      placeholder: main @ f3bb583
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant output from `adb logcat`. Remove any phone numbers or locations first.
+      render: shell
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I removed personal data (phone numbers, addresses, coordinates) from logs and screenshots.
+          required: true
+        - label: I agree to follow this project's Code of Conduct.
+          required: true

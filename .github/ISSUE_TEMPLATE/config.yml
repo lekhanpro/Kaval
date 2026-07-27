@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/manasvi-0523/Kaval/security/advisories/new
+    about: Please report security issues privately, never as a public issue.
+  - name: Setup and build help
+    url: https://github.com/manasvi-0523/Kaval/blob/main/.github/CONTRIBUTING.md
+    about: Read the contributing guide for environment setup and build commands.
+  - name: Live tracking configuration
+    url: https://github.com/manasvi-0523/Kaval/blob/main/docs/LIVE_TRACKING_SETUP.md
+    about: Supabase and guardian web deployment steps, including required environment variables.
