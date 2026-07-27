@@ -1,0 +1,102 @@
+@import "tailwindcss";
+
+/*
+  Kaval design tokens.
+  Sourced from the app's "Dark Professional Theme"
+  (app/src/main/java/com/kaval/app/core/theme/Theme.kt:195-225)
+  and the colour logic in docs/UI_DESIGN_SYSTEM.md.
+
+  Colour logic is a hard rule, not a suggestion:
+    emergency (red)  = emergency actions and active alert states ONLY
+    warn (amber)     = warning / stale / degraded
+    safe (green)     = safe, resolved, live-and-healthy
+    trust (blue)     = trust and information
+    off (grey)       = disabled or inactive
+*/
+@theme {
+  --color-void: #071017;
+  --color-surface: #101b24;
+  --color-surface-alt: #182733;
+  --color-nav: #0c1720;
+  --color-nav-sel: #1b3140;
+  --color-line: #2d4656;
+
+  --color-ink: #eaf3f7;
+  --color-ink-dim: #acc0ca;
+
+  --color-trust: #83b7d8;
+  --color-trust-soft: #b9d7e8;
+  --color-calm: #78c4a8;
+
+  --color-emergency: #ff5a5f;
+  --color-safe: #55d19f;
+  --color-warn: #ffc15a;
+  --color-off: #61727b;
+
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--color-void);
+  color-scheme: dark;
+}
+
+/*
+  html carries the background; body stays transparent so the fixed WebGL
+  canvas behind the content is not painted over by the body background.
+*/
+body {
+  background-color: transparent;
+  color: var(--color-ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Lenis smooth scroll: let JS drive scrolling, not the CSS engine. */
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+
+::selection {
+  background-color: var(--color-nav-sel);
+  color: var(--color-ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-trust);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+/* Hairline grid used behind content bands. */
+.grid-veil {
+  background-image:
+    linear-gradient(to right, color-mix(in oklab, var(--color-line) 45%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in oklab, var(--color-line) 45%, transparent) 1px, transparent 1px);
+  background-size: 72px 72px;
+  mask-image: radial-gradient(ellipse 80% 60% at 50% 40%, black, transparent 78%);
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Respect the OS setting. Motion is decoration; state is the message. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

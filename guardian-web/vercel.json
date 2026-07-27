@@ -1,7 +1,12 @@
 {
+  "trailingSlash": false,
   "rewrites": [
     {
       "source": "/track/:token",
+      "destination": "/track.html"
+    },
+    {
+      "source": "/track/:token/",
       "destination": "/track.html"
     }
   ],

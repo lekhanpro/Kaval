@@ -24,10 +24,50 @@ Never provide or place the Supabase `service_role` key in the Android app,
 server-side secrets such as Supabase Edge Functions.
 
 6. Create a free Vercel account at https://vercel.com and connect the Kaval
-   GitHub repository. The guardian site will be deployed from `guardian-web/`
-   after that folder is implemented.
+   GitHub repository, then apply the project settings below.
 7. Send Codex the Project URL and publishable/anon key. These values are client
    configuration, not the service-role secret.
+
+## Vercel Project Settings
+
+The repository root is a Gradle project with no `package.json`. If the Root
+Directory is left unset, Vercel builds the repository root, never reads
+`guardian-web/vercel.json`, and every guardian URL returns 404.
+
+| Setting | Value |
+| --- | --- |
+| Root Directory | `guardian-web` |
+| Framework Preset | Other |
+| Build Command | empty |
+| Output Directory | empty |
+| Install Command | empty |
+| Node.js Version | 22.x |
+
+Leave "Include files outside of the Root Directory" off.
+
+### Required Environment Variables
+
+Set all three in **Settings > Environment Variables** for Production, Preview,
+and Development. `/api/config` returns HTTP 200 with empty strings when a value
+is missing, so a missing variable produces no server-side error — the guardian
+page fails at runtime with "Tracking configuration is incomplete."
+
+```
+SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+SUPABASE_ANON_KEY=YOUR_PUBLISHABLE_KEY
+MAPTILER_KEY=YOUR_MAPTILER_KEY
+```
+
+Never set `SUPABASE_SERVICE_ROLE_KEY` on Vercel. `/api/config` echoes its
+configured values to any anonymous caller.
+
+If the Supabase Vercel integration is installed it injects its own
+`SUPABASE_URL` and `SUPABASE_ANON_KEY`, which can shadow manually set values.
+Use one source, not both.
+
+`guardian-web/package.json` declares `"type": "module"` because `api/config.js`
+uses `export default`. Without it the function throws a syntax error at cold
+start and `/api/config` returns 500.
 
 ## How The Finished Flow Works
 
