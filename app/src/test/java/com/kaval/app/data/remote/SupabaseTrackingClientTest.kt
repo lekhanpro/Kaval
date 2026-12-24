@@ -159,6 +159,18 @@ class SupabaseTrackingClientTest {
         assertNull(client.activeTrackingToken())
     }
 
+    @Test
+    fun lateCleanupOfAnEarlierEmergencyKeepsTheNewSession() = runTest {
+        client.startEmergencySession("old", "Test User", null).getOrThrow()
+        client.startEmergencySession("new", "Test User", null).getOrThrow()
+
+        client.completeSession("old").getOrThrow()
+
+        assertEquals("completed", rows.getValue("old").getString("status"))
+        assertEquals("emergency", rows.getValue("new").getString("status"))
+        assertEquals("new", client.activeTrackingToken())
+    }
+
     private fun authSession(userId: String) = JSONObject()
         .put("user", JSONObject().put("id", userId))
         .put("access_token", "access")

@@ -206,14 +206,17 @@ class KavalForegroundService : Service() {
     private suspend fun connectSession(token: String) {
         var attempt = 0
         while (true) {
+            val location = runCatching { fusedClient.lastLocation.await() }.getOrNull()?.toKavalLocation()
+            currentCoroutineContext().ensureActive()
             val result = trackingClient.startEmergencySession(
                 token = token,
                 displayName = displayName,
-                location = runCatching { fusedClient.lastLocation.await() }.getOrNull()?.toKavalLocation()
+                location = location
             )
             if (!currentCoroutineContext().isActive) {
-                // SOS ended while the request was on its way.
-                withContext(NonCancellable) { trackingClient.completeActiveSession() }
+                // SOS ended while the request was on its way. A new SOS may have
+                // started since, and its session must not be ended here.
+                withContext(NonCancellable) { trackingClient.completeSession(token) }
                 currentCoroutineContext().ensureActive()
             }
             val error = result.exceptionOrNull()

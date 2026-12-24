@@ -89,11 +89,16 @@ class SupabaseTrackingClient internal constructor(
      * Ends the active session. The token stops being the active one at once;
      * if the server cannot be reached it is kept for [endPendingSessions].
      */
-    suspend fun completeActiveSession(): Result<Unit> = runCatching {
+    suspend fun completeActiveSession(): Result<Unit> = completeSession(store.activeTrackingToken())
+
+    /** Ends only the session of [token], so that a newer emergency keeps its own. */
+    suspend fun completeSession(token: String?): Result<Unit> = runCatching {
         // Recorded before waiting for a request in flight, so that ending SOS
         // is not forgotten if the app is closed meanwhile.
-        store.activeTrackingToken()?.let(store::addEndedTrackingToken)
-        store.setActiveTrackingToken(null)
+        if (token != null) {
+            store.addEndedTrackingToken(token)
+            if (store.activeTrackingToken() == token) store.setActiveTrackingToken(null)
+        }
         sessionMutex.withLock { endSessions() }
     }
 
