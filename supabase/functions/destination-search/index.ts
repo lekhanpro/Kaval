@@ -26,7 +26,7 @@ Deno.serve(async (req) => {
 
   let body: DestinationSearchRequest
   try {
-    body = await req.json()
+    body = (await req.json()) ?? {}
   } catch {
     return json({ error: "Invalid JSON body" }, 400)
   }
@@ -52,20 +52,26 @@ Deno.serve(async (req) => {
     params.set("boundary.circle.radius", "35")
   }
 
-  const response = await fetch(`https://api.openrouteservice.org/geocode/search?${params.toString()}`)
-  const text = await response.text()
-  if (!response.ok) {
-    return json(
-      {
-        error: "Destination search unavailable",
-        status: response.status,
-        detail: text.slice(0, 180),
-      },
-      502,
-    )
+  let data: any
+  try {
+    const response = await fetch(`https://api.openrouteservice.org/geocode/search?${params.toString()}`)
+    const text = await response.text()
+    if (!response.ok) {
+      return json(
+        {
+          error: "Destination search unavailable",
+          status: response.status,
+          detail: text.slice(0, 180),
+        },
+        502,
+      )
+    }
+    data = JSON.parse(text)
+  } catch {
+    // The error text can contain the request URL, which carries the API key.
+    return json({ error: "Destination search unavailable" }, 502)
   }
 
-  const data = JSON.parse(text)
   const suggestions = (data?.features ?? [])
     .map((feature: any) => {
       const coordinates = feature?.geometry?.coordinates
@@ -95,8 +101,8 @@ Deno.serve(async (req) => {
   return json({ suggestions })
 })
 
-function sanitizeQuery(query: string | undefined): string {
-  return (query ?? "").trim().slice(0, 160)
+function sanitizeQuery(query: unknown): string {
+  return typeof query === "string" ? query.trim().slice(0, 160) : ""
 }
 
 function isValidLatLng(latitude: number | undefined, longitude: number | undefined): boolean {
