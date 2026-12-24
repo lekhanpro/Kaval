@@ -55,11 +55,26 @@ internal class SupabaseSessionStore(context: Context) {
         }.apply()
     }
 
+    /** Sessions the user has ended but the server has not confirmed as ended. */
+    fun endedTrackingTokens(): Set<String> =
+        preferences.getStringSet(KEY_ENDED_TRACKING_TOKENS, null).orEmpty().toSet()
+
+    @Synchronized
+    fun addEndedTrackingToken(token: String) = setEndedTrackingTokens(endedTrackingTokens() + token)
+
+    @Synchronized
+    fun removeEndedTrackingToken(token: String) = setEndedTrackingTokens(endedTrackingTokens() - token)
+
+    private fun setEndedTrackingTokens(tokens: Set<String>) {
+        preferences.edit().putStringSet(KEY_ENDED_TRACKING_TOKENS, tokens).apply()
+    }
+
     private companion object {
         const val KEY_USER_ID = "user_id"
         const val KEY_ACCESS_TOKEN = "access_token"
         const val KEY_REFRESH_TOKEN = "refresh_token"
         const val KEY_EXPIRES_AT = "expires_at"
         const val KEY_ACTIVE_TRACKING_TOKEN = "active_tracking_token"
+        const val KEY_ENDED_TRACKING_TOKENS = "ended_tracking_tokens"
     }
 }

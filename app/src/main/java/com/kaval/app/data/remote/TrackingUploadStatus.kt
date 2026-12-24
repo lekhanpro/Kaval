@@ -1,5 +1,6 @@
 package com.kaval.app.data.remote
 
+import com.kaval.app.domain.model.EvidencePolicy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,6 +15,16 @@ data class TrackingUploadState(
     val hasRecentFailure: Boolean
         get() = lastFailureAtMillis != null &&
             (lastSuccessAtMillis == null || lastFailureAtMillis > lastSuccessAtMillis)
+
+    /** What the emergency screen may claim. Only a recent confirmed upload is "Updating". */
+    fun label(nowMillis: Long): String = when {
+        !active -> "Off or unavailable"
+        hasRecentFailure -> "Not reaching guardians"
+        lastSuccessAtMillis == null -> "Connecting"
+        // The guardian page calls a position of this age stale as well.
+        nowMillis - lastSuccessAtMillis > EvidencePolicy.Default.locationFreshnessThresholdMillis -> "No recent update"
+        else -> "Updating"
+    }
 }
 
 object TrackingUploadStatus {
