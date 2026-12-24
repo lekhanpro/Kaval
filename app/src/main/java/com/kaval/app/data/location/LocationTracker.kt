@@ -18,6 +18,8 @@ import com.kaval.app.domain.model.KavalLocation
 import com.kaval.app.domain.model.KavalLocationState
 import com.kaval.app.domain.model.LocationPermissionLevel
 import com.kaval.app.domain.model.LocationStatus
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -87,6 +90,10 @@ class LocationTracker(context: Context) {
         } catch (_: SecurityException) {
             mutableState.value = KavalLocationState()
         } catch (_: Exception) {
+            if (!currentCoroutineContext().isActive) {
+                keepLatestLocation()
+                currentCoroutineContext().ensureActive()
+            }
             if (lastKnown == null) {
                 publishUnavailable(permissionLevel)
             } else {
@@ -202,6 +209,22 @@ class LocationTracker(context: Context) {
 
     private fun Location?.accuracyOrMax(): Float {
         return if (this != null && hasAccuracy()) accuracy else Float.MAX_VALUE
+    }
+
+    /**
+     * The caller stopped waiting, which says nothing about the position. One that
+     * arrived meanwhile, from this search or the emergency service, has to stay.
+     */
+    private fun keepLatestLocation() {
+        val current = mutableState.value
+        if (current.location == null) {
+            publishUnavailable(current.permissionLevel)
+        } else if (current.status == LocationStatus.WAITING_FOR_GPS) {
+            mutableState.value = current.copy(
+                status = LocationStatus.STALE,
+                message = "Showing the last known location."
+            )
+        }
     }
 
     private fun publishUnavailable(permissionLevel: LocationPermissionLevel) {
