@@ -7,7 +7,8 @@ Maps coordinate link is only a snapshot and cannot move after the SMS is sent.
 
 1. Create a free project at https://supabase.com/dashboard.
 2. Open **Authentication > Providers > Anonymous** and enable anonymous sign-ins.
-3. Open **SQL Editor**, paste `supabase/migrations/001_live_tracking.sql`, and run it.
+3. Open **SQL Editor** and run `supabase/migrations/001_live_tracking.sql`, then
+   `supabase/migrations/002_route_eta_logs.sql`.
 4. Open **Project Settings > API** and collect:
    - Project URL
    - Publishable key (or legacy `anon` key)
@@ -17,6 +18,7 @@ Maps coordinate link is only a snapshot and cannot move after the SMS is sent.
 SUPABASE_URL=https://YOUR_PROJECT.supabase.co
 SUPABASE_ANON_KEY=YOUR_PUBLISHABLE_KEY
 GUARDIAN_WEB_BASE_URL=https://YOUR_GUARDIAN_SITE.vercel.app
+MAPTILER_KEY=YOUR_MAPTILER_KEY
 ```
 
 Never provide or place the Supabase `service_role` key in the Android app,
@@ -24,10 +26,10 @@ Never provide or place the Supabase `service_role` key in the Android app,
 server-side secrets such as Supabase Edge Functions.
 
 6. Create a free Vercel account at https://vercel.com and connect the Kaval
-   GitHub repository. The guardian site will be deployed from `guardian-web/`
-   after that folder is implemented.
-7. Send Codex the Project URL and publishable/anon key. These values are client
-   configuration, not the service-role secret.
+   GitHub repository. Set the project's root directory to `guardian-web/` and add
+   the environment variables `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `MAPTILER_KEY`.
+7. For destination search and route ETA, deploy the functions in
+   `supabase/functions/` and set their secret `OPENROUTESERVICE_API_KEY`.
 
 ## How The Finished Flow Works
 
@@ -54,4 +56,4 @@ polling later without weakening row security.
 - Open its SMS link on another phone.
 - Walk at least 50-100 metres.
 - Confirm the guardian marker moves and the update timestamp changes.
-- Tap **I am safe** and confirm the tracking link expires.
+- End SOS and confirm the tracking page says that sharing has ended.
