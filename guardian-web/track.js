@@ -1,12 +1,27 @@
+import {
+  accuracyCircle,
+  describeSession,
+  mapsUrl,
+  positionOf,
+  sessionTokenFromPath
+} from "./session.mjs";
+
 const POLL_INTERVAL_MS = 10000;
-const STALE_AFTER_MS = 120000;
+const REQUEST_TIMEOUT_MS = 8000;
+const VIEWED_INTERVAL_MS = 300000;
+const MAP_UNAVAILABLE = "The map could not load. Use the Google Maps button below for the position.";
 
 let config;
-let token;
 let map;
+let mapReady = false;
+let mapFailed = false;
 let marker;
-let accuracySourceReady = false;
+let shownPosition;
 let lastSession;
+let refreshing = false;
+let lastViewedAt = 0;
+
+const token = sessionTokenFromPath(window.location.pathname);
 
 const elements = {
   personName: document.querySelector("#person-name"),
@@ -17,26 +32,42 @@ const elements = {
   sessionStatus: document.querySelector("#session-status"),
   staleWarning: document.querySelector("#stale-warning"),
   fatalMessage: document.querySelector("#fatal-message"),
+  mapsLink: document.querySelector("#maps-link"),
   refreshButton: document.querySelector("#refresh-button")
 };
 
-function sessionTokenFromPath() {
-  const parts = window.location.pathname.split("/").filter(Boolean);
-  return parts[0] === "track" && parts[1] ? parts[1] : "";
+// Always settles: a request that hangs would otherwise stop the polling and
+// leave an old position on screen labelled live.
+async function requestJson(url, options, failureMessage) {
+  // Not AbortSignal.timeout(): older phones, such as those on iOS 15, lack it,
+  // and every request would fail there.
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      ...options,
+      cache: "no-store",
+      signal: controller.signal
+    });
+    if (response.ok) return await response.json();
+  } catch {
+    // Network failure, timeout or malformed body: reported below.
+  } finally {
+    window.clearTimeout(timer);
+  }
+  throw new Error(failureMessage);
 }
 
 async function loadConfig() {
-  const response = await fetch("/api/config", { cache: "no-store" });
-  if (!response.ok) throw new Error("Tracking configuration is unavailable.");
-  const loaded = await response.json();
-  if (!loaded.supabaseUrl || !loaded.supabaseAnonKey || !loaded.mapTilerKey) {
+  const loaded = await requestJson("/api/config", {}, "Tracking configuration is unavailable.");
+  if (!loaded.supabaseUrl || !loaded.supabaseAnonKey) {
     throw new Error("Tracking configuration is incomplete.");
   }
   return loaded;
 }
 
-async function callRpc(functionName, body) {
-  const response = await fetch(
+function callRpc(functionName, body) {
+  return requestJson(
     `${config.supabaseUrl}/rest/v1/rpc/${functionName}`,
     {
       method: "POST",
@@ -45,27 +76,35 @@ async function callRpc(functionName, body) {
         Authorization: `Bearer ${config.supabaseAnonKey}`,
         "Content-Type": "application/json"
       },
-      body: JSON.stringify(body),
-      cache: "no-store"
-    }
+      body: JSON.stringify(body)
+    },
+    "The live session could not be read."
   );
-  if (!response.ok) throw new Error("The live session could not be read.");
-  return response.json();
 }
 
-function initMap() {
-  map = new maplibregl.Map({
-    container: "map",
-    style: `https://api.maptiler.com/maps/streets-v2/style.json?key=${encodeURIComponent(config.mapTilerKey)}`,
-    center: [77.5946, 12.9716],
-    zoom: 11,
-    attributionControl: true
-  });
-
+// The map is an aid. If its script, key or tiles are missing, the page must
+// still show the position, its age and the link to open it elsewhere.
+function initMap(position) {
+  if (map || mapFailed) return;
+  if (!config.mapTilerKey || !window.maplibregl) {
+    mapFailed = true;
+    return;
+  }
+  try {
+    map = new window.maplibregl.Map({
+      container: "map",
+      style: `https://api.maptiler.com/maps/streets-v2/style.json?key=${encodeURIComponent(config.mapTilerKey)}`,
+      center: position,
+      zoom: 16
+    });
+  } catch {
+    mapFailed = true;
+    return;
+  }
   map.on("load", () => {
     map.addSource("accuracy", {
       type: "geojson",
-      data: emptyFeatureCollection()
+      data: { type: "FeatureCollection", features: [] }
     });
     map.addLayer({
       id: "accuracy-fill",
@@ -76,130 +115,143 @@ function initMap() {
         "fill-opacity": 0.16
       }
     });
-    accuracySourceReady = true;
-    if (lastSession) updateMap(lastSession);
+    mapReady = true;
+    mapFailed = false;
+    renderMap();
+  });
+  map.on("error", () => {
+    if (mapReady) return;
+    mapFailed = true;
+    renderMap();
   });
 }
 
-function emptyFeatureCollection() {
-  return { type: "FeatureCollection", features: [] };
+function renderMap() {
+  const position = positionOf(lastSession);
+  if (position) moveMarker(position);
+  setMessage(
+    elements.mapMessage,
+    position ? (mapFailed ? MAP_UNAVAILABLE : "") : "Waiting for the first location update"
+  );
 }
 
-function accuracyCircle(longitude, latitude, radiusMeters) {
-  const points = 64;
-  const coordinates = [];
-  const earthRadius = 6378137;
-  const latRadians = latitude * Math.PI / 180;
-
-  for (let index = 0; index <= points; index += 1) {
-    const angle = index * 2 * Math.PI / points;
-    const dx = radiusMeters * Math.cos(angle);
-    const dy = radiusMeters * Math.sin(angle);
-    coordinates.push([
-      longitude + dx / (earthRadius * Math.cos(latRadians)) * 180 / Math.PI,
-      latitude + dy / earthRadius * 180 / Math.PI
-    ]);
-  }
-  return {
-    type: "FeatureCollection",
-    features: [{
-      type: "Feature",
-      geometry: { type: "Polygon", coordinates: [coordinates] },
-      properties: {}
-    }]
-  };
-}
-
-function updateMap(session) {
-  if (!map || !Number.isFinite(session.last_lng) || !Number.isFinite(session.last_lat)) return;
-  const position = [session.last_lng, session.last_lat];
+function moveMarker(position) {
+  initMap(position);
+  if (!map) return;
   if (!marker) {
-    marker = new maplibregl.Marker({ color: "#318fce" }).setLngLat(position).addTo(map);
+    marker = new window.maplibregl.Marker({ color: "#318fce" }).setLngLat(position).addTo(map);
   } else {
     marker.setLngLat(position);
   }
-  map.easeTo({ center: position, zoom: 16, duration: 700 });
-  if (accuracySourceReady) {
+  // Follow the person, but leave the guardian's own pan and zoom alone while
+  // the position has not changed.
+  if (shownPosition && shownPosition.join() !== position.join()) {
+    map.easeTo({ center: position, duration: 700 });
+  }
+  shownPosition = position;
+  if (mapReady) {
     map.getSource("accuracy").setData(
-      accuracyCircle(
-        session.last_lng,
-        session.last_lat,
-        Math.max(session.last_accuracy_meters || 10, 5)
-      )
+      accuracyCircle(position, Math.max(lastSession.last_accuracy_meters || 10, 5))
     );
   }
 }
 
-function formatAge(timestamp) {
-  if (!timestamp) return "Not available";
-  const seconds = Math.max(0, Math.floor((Date.now() - new Date(timestamp).getTime()) / 1000));
-  if (seconds < 60) return `${seconds}s ago`;
-  return `${Math.floor(seconds / 60)}m ago`;
+function setState(text, live) {
+  if (elements.liveState.textContent !== text) elements.liveState.textContent = text;
+  elements.liveState.className = `state ${live ? "state-live" : "state-stale"}`;
 }
 
-function render(session) {
-  lastSession = session;
-  elements.personName.textContent = `${session.display_name}'s live location`;
-  elements.sessionStatus.textContent = session.status;
-  elements.updatedAge.textContent = formatAge(session.last_updated_at);
-  elements.accuracy.textContent = session.last_accuracy_meters
-    ? `Within ${session.last_accuracy_meters} m`
-    : "Not available";
+function setMessage(element, text) {
+  if (element.textContent !== text) element.textContent = text;
+  element.hidden = !text;
+}
 
-  const age = session.last_updated_at
-    ? Date.now() - new Date(session.last_updated_at).getTime()
-    : Number.POSITIVE_INFINITY;
-  const stale = age > STALE_AFTER_MS;
-  elements.liveState.textContent = stale ? "Stale" : "Live";
-  elements.liveState.className = `state ${stale ? "state-stale" : "state-live"}`;
-  elements.staleWarning.hidden = !stale;
-  elements.staleWarning.textContent = stale
-    ? `Location has not updated recently. Last known position shown (${formatAge(session.last_updated_at)}).`
-    : "";
-  elements.mapMessage.hidden = Number.isFinite(session.last_lat) && Number.isFinite(session.last_lng);
-  updateMap(session);
+function render(reachable = true) {
+  const view = describeSession(lastSession, { reachable });
+  elements.personName.textContent = view.title;
+  elements.sessionStatus.textContent = view.status;
+  elements.updatedAge.textContent = view.age;
+  elements.accuracy.textContent = view.accuracy;
+  setState(view.state, view.live);
+  setMessage(elements.staleWarning, view.warning);
+  setMessage(elements.fatalMessage, "");
+
+  elements.mapsLink.hidden = !view.position;
+  if (view.position) {
+    elements.mapsLink.href = mapsUrl(view.position);
+  }
+  renderMap();
+}
+
+// No row means expired, ended by the user, or not created yet: the SMS can
+// arrive before the phone has reached the backend, so the page keeps checking.
+function renderNoSession() {
+  const ended = Boolean(lastSession);
+  setState(ended ? "Ended" : "Not active", false);
+  elements.sessionStatus.textContent = ended ? "Ended" : "Not active";
+  if (ended) elements.updatedAge.textContent = describeSession(lastSession).age;
+  setMessage(elements.staleWarning, "");
+  setMessage(
+    elements.fatalMessage,
+    ended
+      ? "Live sharing has ended or this link has expired. This page cannot confirm that they are safe."
+      : "This link has no active session. It may have expired, or the phone may still be connecting. This page keeps checking."
+  );
+}
+
+function renderFailure(message) {
+  if (lastSession) {
+    render(false);
+    return;
+  }
+  setState("Unavailable", false);
+  setMessage(elements.fatalMessage, `${message} Trying again automatically.`);
+}
+
+// Tells the phone that a guardian has the page open. It is only a courtesy, so
+// it never blocks or fails the location updates.
+function markViewed() {
+  if (Date.now() - lastViewedAt < VIEWED_INTERVAL_MS) return;
+  lastViewedAt = Date.now();
+  callRpc("guardian_mark_viewed", { input_token: token }).catch(() => {
+    lastViewedAt = 0;
+  });
 }
 
 async function refreshSession() {
+  if (refreshing) return;
+  refreshing = true;
+  elements.refreshButton.disabled = true;
   try {
+    config ??= await loadConfig();
     const rows = await callRpc("guardian_session_by_token", { input_token: token });
     if (!Array.isArray(rows) || rows.length === 0) {
-      showFatal("This tracking link has expired or is no longer active.");
-      return;
+      renderNoSession();
+    } else {
+      lastSession = rows[0];
+      render();
+      markViewed();
     }
-    render(rows[0]);
   } catch (error) {
-    showFatal(error.message);
+    renderFailure(error.message);
+  } finally {
+    refreshing = false;
+    elements.refreshButton.disabled = false;
   }
 }
 
-function showFatal(message) {
-  elements.fatalMessage.hidden = false;
-  elements.fatalMessage.textContent = message;
-  elements.liveState.textContent = "Unavailable";
-  elements.liveState.className = "state state-stale";
+if (token) {
+  elements.refreshButton.addEventListener("click", refreshSession);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refreshSession();
+  });
+  window.setInterval(refreshSession, POLL_INTERVAL_MS);
+  refreshSession();
+} else {
+  setState("Invalid link", false);
+  elements.personName.textContent = "Link not recognised";
+  elements.sessionStatus.textContent = "Not available";
+  elements.mapMessage.textContent = "No location to show";
+  elements.refreshButton.hidden = true;
+  setMessage(elements.fatalMessage, "This tracking link is invalid. Open the exact link received by SMS.");
 }
-
-async function start() {
-  token = sessionTokenFromPath();
-  if (!token) {
-    showFatal("This tracking link is invalid.");
-    return;
-  }
-  try {
-    config = await loadConfig();
-    initMap();
-    await callRpc("guardian_mark_viewed", { input_token: token });
-    await refreshSession();
-    window.setInterval(refreshSession, POLL_INTERVAL_MS);
-    window.setInterval(
-      () => callRpc("guardian_mark_viewed", { input_token: token }).catch(() => {}),
-      300000
-    );
-  } catch (error) {
-    showFatal(error.message);
-  }
-}
-
-elements.refreshButton.addEventListener("click", refreshSession);
-start();

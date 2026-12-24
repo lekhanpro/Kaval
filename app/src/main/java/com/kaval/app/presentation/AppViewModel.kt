@@ -13,7 +13,6 @@ import com.kaval.app.domain.model.AppearanceSettings
 import com.kaval.app.domain.model.EmergencyAlert
 import com.kaval.app.domain.model.KavalLocationState
 import com.kaval.app.domain.model.LocationStatus
-import com.kaval.app.domain.model.SafetyStatus
 import com.kaval.app.domain.model.TrustedContact
 import com.kaval.app.domain.model.UserProfile
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,10 +34,9 @@ data class KavalUiState(
     val alerts: List<EmergencyAlert> = emptyList(),
     val demoMode: Boolean = true,
     val audioEvidenceEnabled: Boolean = true,
+    val liveLinkSharingEnabled: Boolean = true,
     val profile: UserProfile = UserProfile(),
     val appearance: AppearanceSettings = AppearanceSettings(),
-    val safetyStatus: SafetyStatus = SafetyStatus(),
-    val emergencyMessage: String = "",
     val locationState: KavalLocationState = KavalLocationState(),
     val trackingUploadState: TrackingUploadState = TrackingUploadState(),
     val logRetentionDays: Int = 28,
@@ -108,37 +106,37 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         route to search
     }
 
-    private val appearanceRetentionAndAudio = combine(
+    private data class StoredSettings(
+        val appearance: AppearanceSettings,
+        val retentionDays: Int,
+        val audioEvidenceEnabled: Boolean,
+        val liveLinkSharingEnabled: Boolean
+    )
+
+    private val storedSettings = combine(
         repository.appearance,
         repository.logRetentionDays,
-        repository.audioEvidenceEnabled
-    ) { appearance, retentionDays, audioEvidenceEnabled ->
-        Triple(appearance, retentionDays, audioEvidenceEnabled)
-    }
+        repository.audioEvidenceEnabled,
+        repository.liveLinkSharingEnabled,
+        ::StoredSettings
+    )
 
     private val persistedState = combine(
         repository.contacts,
         repository.alerts,
         repository.demoMode,
         repository.profile,
-        appearanceRetentionAndAudio
+        storedSettings
     ) { contacts, alerts, demoMode, profile, settings ->
-        val (appearance, retentionDays, audioEvidenceEnabled) = settings
-        val locationSharing = alerts.firstOrNull()?.status == "Active"
         KavalUiState(
             contacts = contacts,
             alerts = alerts,
             demoMode = demoMode,
-            audioEvidenceEnabled = audioEvidenceEnabled,
+            audioEvidenceEnabled = settings.audioEvidenceEnabled,
+            liveLinkSharingEnabled = settings.liveLinkSharingEnabled,
             profile = profile,
-            appearance = appearance,
-            logRetentionDays = retentionDays,
-            safetyStatus = SafetyStatus(
-                status = if (locationSharing) "Emergency mode active" else "You are currently safe",
-                locationSharingActive = locationSharing,
-                riskLevel = if (locationSharing) "Tracking Active" else "Safe Zone"
-            ),
-            emergencyMessage = buildEmergencyMessage(profile)
+            appearance = settings.appearance,
+            logRetentionDays = settings.retentionDays
         )
     }
 
@@ -231,16 +229,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun stopEmergency() = viewModelScope.launch {
         val state = uiState.value
         val location = state.locationState.location
+        // The emergency screen closes its own session, but its scope ends with the
+        // screen. A session left behind would reopen an emergency that is over.
+        repository.clearActiveEmergencySession()
+        repository.completeActiveIncidents()
         repository.saveAlert(
             EmergencyAlert(
                 type = "Emergency Mode",
                 timestamp = System.currentTimeMillis(),
                 status = "Completed",
                 locationLabel = if (location != null) "Location attached" else "Location unavailable",
-                contactsNotified = state.contacts.size,
+                contactsNotified = 0,
                 isDemo = state.demoMode,
                 locationStatus = if (location != null) "attached" else "unavailable",
-                mapsLink = location?.mapsLink
+                mapsLink = location?.mapsLink,
+                // This row records the closure. The safe message has its own row.
+                smsStatus = "not_required"
             )
         )
     }
@@ -251,6 +255,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAudioEvidenceEnabled(enabled: Boolean) = viewModelScope.launch {
         repository.setAudioEvidenceEnabled(enabled)
+    }
+
+    fun setLiveLinkSharingEnabled(enabled: Boolean) = viewModelScope.launch {
+        repository.setLiveLinkSharingEnabled(enabled)
     }
 
     fun setLogRetentionDays(days: Int) = viewModelScope.launch {
@@ -274,7 +282,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         safetyModes.value = current.copy(
             guardianModeActive = enabled,
             passiveSafetyActive = if (enabled) true else current.passiveSafetyActive,
-            journeyStatus = if (enabled) "Guardian is watching your route" else if (current.journeyActive) current.journeyStatus else "No journey active"
+            journeyStatus = if (enabled) "On. Guardians are contacted only when you start SOS." else if (current.journeyActive) current.journeyStatus else "No journey active"
         )
     }
 
@@ -283,7 +291,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         safetyModes.value = current.copy(
             passiveSafetyActive = enabled,
             journeyStatus = if (enabled && !current.journeyActive) {
-                "Passive monitoring active"
+                "On. Kaval does not monitor in the background yet."
             } else if (!enabled && !current.journeyActive) {
                 "No journey active"
             } else {
@@ -479,22 +487,3 @@ private fun distanceMeters(
 }
 
 private fun Double.toRadians(): Double = this * PI / 180.0
-
-private fun buildEmergencyMessage(profile: UserProfile): String {
-    return """
-        Emergency Alert from ${profile.name}.
-
-        ${profile.emergencyNote}
-
-        Location:
-        Latest verified GPS location is attached when available.
-
-        Time:
-        Current device time
-
-        Battery:
-        82%
-
-        Sent via Kaval.
-    """.trimIndent()
-}

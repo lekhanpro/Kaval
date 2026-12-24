@@ -3,20 +3,29 @@ package com.kaval.app.data.remote
 import android.content.Context
 import com.kaval.app.BuildConfig
 import com.kaval.app.domain.model.KavalLocation
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URI
 import java.security.SecureRandom
+import java.time.Instant
 
-class SupabaseTrackingClient(context: Context) {
-    private val store = SupabaseSessionStore(context.applicationContext)
-    private val authMutex = Mutex()
+internal class TrackingSessionNotFoundException : IOException("Tracking session not found")
+
+class SupabaseTrackingClient internal constructor(
+    private val store: SupabaseSessionStore,
+    private val transport: SupabaseTransport
+) {
+    constructor(context: Context) : this(
+        SupabaseSessionStore(context.applicationContext),
+        HttpSupabaseTransport
+    )
+
+    private val auth = SupabaseAuth(store, transport)
+    private val sessionMutex = Mutex()
 
     val isBackendConfigured: Boolean
         get() = BuildConfig.SUPABASE_URL.isNotBlank() &&
@@ -36,107 +45,109 @@ class SupabaseTrackingClient(context: Context) {
         return "${BuildConfig.GUARDIAN_WEB_BASE_URL.trimEnd('/')}/track/$token"
     }
 
+    /**
+     * Creates the row the guardian link reads. Safe to repeat: a retry after a
+     * lost response updates the same row instead of failing on its token.
+     */
     suspend fun startEmergencySession(
         token: String,
         displayName: String,
         location: KavalLocation?
     ): Result<Unit> = runCatching {
-        require(isBackendConfigured) { "Supabase tracking is not configured." }
-        val session = authenticatedSession()
-        upsertProfile(session, displayName)
+        sessionMutex.withLock {
+            withContext(NonCancellable) {
+                // Recorded first: the row can exist even when the response is
+                // lost, and completeActiveSession has to know about it.
+                store.activeTrackingToken()?.takeIf { it != token }?.let(store::addEndedTrackingToken)
+                store.setActiveTrackingToken(token)
 
-        val body = JSONArray().put(
-            JSONObject()
-                .put("user_id", session.userId)
-                .put("destination_name", "Emergency location sharing")
-                .put("status", "emergency")
-                .put("session_token", token)
-                .put("last_lat", location?.latitude ?: JSONObject.NULL)
-                .put("last_lng", location?.longitude ?: JSONObject.NULL)
-                .put("last_accuracy_meters", location?.accuracyMeters?.toInt() ?: JSONObject.NULL)
-                .put("last_updated_at", if (location != null) isoNow() else JSONObject.NULL)
-        )
-        request(
-            method = "POST",
-            path = "/rest/v1/journey_sessions",
-            accessToken = session.accessToken,
-            body = body.toString(),
-            prefer = "return=minimal"
-        )
-        store.setActiveTrackingToken(token)
+                val session = auth.authenticatedSession()
+                upsertProfile(session, displayName)
+
+                val row = JSONObject()
+                    .put("user_id", session.userId)
+                    .put("destination_name", "Emergency location sharing")
+                    .put("status", "emergency")
+                    .put("session_token", token)
+                if (location != null) row.putLocation(location)
+                transport.send(
+                    method = "POST",
+                    path = "/rest/v1/journey_sessions?on_conflict=session_token",
+                    accessToken = session.accessToken,
+                    body = JSONArray().put(row).toString(),
+                    prefer = "resolution=merge-duplicates,return=minimal"
+                )
+            }
+        }
     }
 
     suspend fun updateLocation(token: String, location: KavalLocation): Result<Unit> = runCatching {
-        val session = authenticatedSession()
-        val body = JSONObject()
-            .put("last_lat", location.latitude)
-            .put("last_lng", location.longitude)
-            .put("last_accuracy_meters", location.accuracyMeters?.toInt() ?: JSONObject.NULL)
-            .put("last_updated_at", isoNow())
-        request(
-            method = "PATCH",
-            path = "/rest/v1/journey_sessions?session_token=eq.$token&user_id=eq.${session.userId}",
-            accessToken = session.accessToken,
-            body = body.toString(),
-            prefer = "return=minimal"
-        )
+        patchSession(token, JSONObject().putLocation(location))
     }
 
-    suspend fun completeActiveSession(): Result<Unit> = runCatching {
-        val token = store.activeTrackingToken() ?: return@runCatching
-        val session = authenticatedSession()
-        val body = JSONObject()
-            .put("status", "completed")
-            .put("expires_at", isoNow())
-        request(
-            method = "PATCH",
-            path = "/rest/v1/journey_sessions?session_token=eq.$token&user_id=eq.${session.userId}",
-            accessToken = session.accessToken,
-            body = body.toString(),
-            prefer = "return=minimal"
-        )
-        store.setActiveTrackingToken(null)
+    /**
+     * Ends the active session. The token stops being the active one at once;
+     * if the server cannot be reached it is kept for [endPendingSessions].
+     */
+    suspend fun completeActiveSession(): Result<Unit> = completeSession(store.activeTrackingToken())
+
+    /** Ends only the session of [token], so that a newer emergency keeps its own. */
+    suspend fun completeSession(token: String?): Result<Unit> = runCatching {
+        // Recorded before waiting for a request in flight, so that ending SOS
+        // is not forgotten if the app is closed meanwhile.
+        if (token != null) {
+            store.addEndedTrackingToken(token)
+            if (store.activeTrackingToken() == token) store.setActiveTrackingToken(null)
+        }
+        sessionMutex.withLock { endSessions() }
+    }
+
+    /** Retries sessions that were ended while the phone was offline. */
+    suspend fun endPendingSessions(): Result<Unit> = runCatching {
+        if (store.endedTrackingTokens().isNotEmpty()) sessionMutex.withLock { endSessions() }
     }
 
     fun activeTrackingToken(): String? = store.activeTrackingToken()
 
-    private suspend fun authenticatedSession(): SupabaseAuthSession = authMutex.withLock {
-        val current = store.readAuthSession()
-        if (current != null && current.expiresAtMillis > System.currentTimeMillis() + 60_000L) {
-            return@withLock current
+    private suspend fun endSessions() {
+        for (token in store.endedTrackingTokens()) {
+            try {
+                patchSession(
+                    token,
+                    JSONObject()
+                        .put("status", "completed")
+                        .put("expires_at", Instant.now().toString())
+                )
+            } catch (_: TrackingSessionNotFoundException) {
+                // It never reached the server, so there is nothing to end.
+            }
+            store.removeEndedTrackingToken(token)
         }
-
-        if (current != null) {
-            runCatching { refreshSession(current.refreshToken) }
-                .onSuccess {
-                    store.saveAuthSession(it)
-                    return@withLock it
-                }
-                .onFailure { store.clearAuthSession() }
-        }
-
-        createAnonymousSession().also(store::saveAuthSession)
     }
 
-    private suspend fun createAnonymousSession(): SupabaseAuthSession {
-        val response = request(
-            method = "POST",
-            path = "/auth/v1/signup",
-            accessToken = BuildConfig.SUPABASE_ANON_KEY,
-            body = "{}"
+    private suspend fun patchSession(token: String, body: JSONObject) {
+        val session = auth.authenticatedSession()
+        val updated = transport.send(
+            method = "PATCH",
+            path = "/rest/v1/journey_sessions?session_token=eq.$token&user_id=eq.${session.userId}&select=status",
+            accessToken = session.accessToken,
+            body = body.toString(),
+            prefer = "return=representation"
         )
-        return response.toAuthSession()
+        // Supabase answers 200 with an empty list when no row matched. The
+        // guardian's page did not change, so that is not a success.
+        if (JSONArray(updated).length() == 0) throw TrackingSessionNotFoundException()
     }
 
-    private suspend fun refreshSession(refreshToken: String): SupabaseAuthSession {
-        val response = request(
-            method = "POST",
-            path = "/auth/v1/token?grant_type=refresh_token",
-            accessToken = BuildConfig.SUPABASE_ANON_KEY,
-            body = JSONObject().put("refresh_token", refreshToken).toString()
+    /** Sends when the fix was taken, so an old fix is never shown as current. */
+    private fun JSONObject.putLocation(location: KavalLocation): JSONObject = this
+        .put("last_lat", location.latitude)
+        .put("last_lng", location.longitude)
+        .put("last_accuracy_meters", location.accuracyMeters?.toInt() ?: JSONObject.NULL)
+        .put(
+            "last_updated_at",
+            Instant.ofEpochMilli(location.timestampMillis.coerceAtMost(System.currentTimeMillis())).toString()
         )
-        return response.toAuthSession()
-    }
 
     private suspend fun upsertProfile(session: SupabaseAuthSession, displayName: String) {
         val body = JSONArray().put(
@@ -144,7 +155,7 @@ class SupabaseTrackingClient(context: Context) {
                 .put("id", session.userId)
                 .put("display_name", displayName.ifBlank { "Kaval User" })
         )
-        request(
+        transport.send(
             method = "POST",
             path = "/rest/v1/users?on_conflict=id",
             accessToken = session.accessToken,
@@ -152,55 +163,4 @@ class SupabaseTrackingClient(context: Context) {
             prefer = "resolution=merge-duplicates,return=minimal"
         )
     }
-
-    private suspend fun request(
-        method: String,
-        path: String,
-        accessToken: String,
-        body: String? = null,
-        prefer: String? = null
-    ): String = withContext(Dispatchers.IO) {
-        val connection = URI("${BuildConfig.SUPABASE_URL.trimEnd('/')}$path")
-            .toURL()
-            .openConnection() as HttpURLConnection
-        try {
-            connection.requestMethod = method
-            connection.connectTimeout = 10_000
-            connection.readTimeout = 15_000
-            connection.setRequestProperty("apikey", BuildConfig.SUPABASE_ANON_KEY)
-            connection.setRequestProperty("Authorization", "Bearer $accessToken")
-            connection.setRequestProperty("Content-Type", "application/json")
-            prefer?.let { connection.setRequestProperty("Prefer", it) }
-            if (body != null) {
-                connection.doOutput = true
-                connection.outputStream.bufferedWriter().use { it.write(body) }
-            }
-
-            val status = connection.responseCode
-            val responseBody = (if (status in 200..299) connection.inputStream else connection.errorStream)
-                ?.bufferedReader()
-                ?.use { it.readText() }
-                .orEmpty()
-            if (status !in 200..299) {
-                throw IOException("Supabase request failed ($status): ${responseBody.take(240)}")
-            }
-            responseBody
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    private fun String.toAuthSession(): SupabaseAuthSession {
-        val json = JSONObject(this)
-        val user = json.getJSONObject("user")
-        val expiresInSeconds = json.optLong("expires_in", 3600L)
-        return SupabaseAuthSession(
-            userId = user.getString("id"),
-            accessToken = json.getString("access_token"),
-            refreshToken = json.getString("refresh_token"),
-            expiresAtMillis = System.currentTimeMillis() + expiresInSeconds * 1_000L
-        )
-    }
-
-    private fun isoNow(): String = java.time.Instant.now().toString()
 }

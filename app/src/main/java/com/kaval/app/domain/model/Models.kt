@@ -92,6 +92,7 @@ data class SmsContactStatus(
         get() = when {
             sentStatus == "FAILED" -> "FAILED"
             deliveryStatus == "DELIVERED" -> "DELIVERED"
+            deliveryStatus == "NOT_DELIVERED" -> "NOT DELIVERED"
             sentStatus == "SENT" && deliveryStatus == "DELIVERY_UNKNOWN" -> "DELIVERY UNKNOWN"
             sentStatus == "SENT" -> "SENT"
             else -> "PENDING"
@@ -105,10 +106,4 @@ data class AppearanceSettings(
     val colorIntensity: String = "Balanced",
     val motionLevel: String = "Standard Motion",
     val textSize: String = "Standard"
-)
-
-data class SafetyStatus(
-    val status: String = "You are currently safe",
-    val locationSharingActive: Boolean = false,
-    val riskLevel: String = "Safe Zone"
 )

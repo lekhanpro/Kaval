@@ -20,7 +20,7 @@ import com.kaval.app.data.local.entities.TrustedContactEntity
         SmsDeliveryEntity::class,
         ActiveEmergencySessionEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class KavalDatabase : RoomDatabase() {
@@ -37,7 +37,8 @@ abstract class KavalDatabase : RoomDatabase() {
             MIGRATION_2_3,
             MIGRATION_3_4,
             MIGRATION_4_5,
-            MIGRATION_5_6
+            MIGRATION_5_6,
+            MIGRATION_6_7
         ).build()
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -150,6 +151,24 @@ abstract class KavalDatabase : RoomDatabase() {
         private val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE sms_deliveries ADD COLUMN diagnosticText TEXT")
+            }
+        }
+
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sms_deliveries ADD COLUMN deliveredParts INTEGER NOT NULL DEFAULT 0")
+                // From this version on, a stored session reopens the emergency when the app
+                // starts. Earlier versions could leave one behind, so drop those the user has
+                // ended and those older than a tracking session can last on the server.
+                db.execSQL("""
+                    DELETE FROM active_emergency_sessions
+                    WHERE updatedAtMillis < (CAST(strftime('%s', 'now') AS INTEGER) - 12 * 60 * 60) * 1000
+                        OR EXISTS (
+                            SELECT 1 FROM incident_log
+                            WHERE type = 'Emergency Mode' AND status = 'Completed'
+                                AND timestamp >= active_emergency_sessions.createdAtMillis
+                        )
+                """.trimIndent())
             }
         }
 

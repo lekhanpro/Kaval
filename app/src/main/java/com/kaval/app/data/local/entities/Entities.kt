@@ -60,7 +60,9 @@ data class SmsDeliveryEntity(
     val deliveredAtEpochMillis: Long? = null,
     val failureReason: String? = null,
     val resultCode: Int? = null,
-    val diagnosticText: String? = null
+    val diagnosticText: String? = null,
+    /** One bit per message part with a carrier delivery confirmation. */
+    val deliveredParts: Long = 0
 )
 
 @Entity(tableName = "active_emergency_sessions")

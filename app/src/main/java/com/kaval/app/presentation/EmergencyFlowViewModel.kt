@@ -19,6 +19,9 @@ import com.kaval.app.domain.model.HazardType
 import com.kaval.app.domain.model.ImmediateNeed
 import com.kaval.app.domain.model.IncidentLifecycle
 import com.kaval.app.domain.model.InteractionMode
+import com.kaval.app.domain.model.LocationEvidenceSource
+import com.kaval.app.domain.model.LocationPermissionLevel
+import com.kaval.app.domain.model.LocationStatus
 import com.kaval.app.domain.model.RiskLevel
 import com.kaval.app.domain.model.SafetyAnswer
 import com.kaval.app.domain.model.TransitionResult
@@ -61,6 +64,7 @@ class EmergencyFlowViewModel(
     val state: StateFlow<EmergencyFlowUiState> = mutableState.asStateFlow()
     private var responseTimerJob: Job? = null
     private var closureHoldJob: Job? = null
+    private var lastGuardianSummary: String? = null
 
     init {
         persist(mutableState.value.session)
@@ -77,33 +81,36 @@ class EmergencyFlowViewModel(
 
     fun syncFromAppState(appState: KavalUiState, incidentId: Long? = savedStateHandle.get<Long>(KEY_INCIDENT_ID)) {
         val location = appState.locationState.location
-        val locationStatus = when {
-            appState.locationState.permissionLevel == com.kaval.app.domain.model.LocationPermissionLevel.NONE ->
-                EmergencyLocationStatus.PERMISSION_REQUIRED
-            location == null -> EmergencyLocationStatus.ACQUIRING
-            appState.locationState.status == com.kaval.app.domain.model.LocationStatus.APPROXIMATE ->
-                EmergencyLocationStatus.LOW_ACCURACY
-            else -> EmergencyLocationStatus.CURRENT
+        val status = appState.locationState.status
+        val evidence = when {
+            appState.locationState.permissionLevel == LocationPermissionLevel.NONE ->
+                EmergencyLocation.unavailable(status = EmergencyLocationStatus.PERMISSION_REQUIRED)
+            location == null && status == LocationStatus.UNAVAILABLE -> EmergencyLocation.unavailable()
+            location == null -> EmergencyLocation.unavailable(status = EmergencyLocationStatus.ACQUIRING)
+            // Age and accuracy decide whether a fix may be called current.
+            else -> EmergencyLocation.observed(
+                latitude = location.latitude,
+                longitude = location.longitude,
+                accuracyMeters = location.accuracyMeters,
+                capturedAtMillis = location.timestampMillis,
+                source = LocationEvidenceSource.DEVICE_FUSED,
+                isLastKnown = status != LocationStatus.LIVE && status != LocationStatus.APPROXIMATE,
+                nowMillis = now()
+            ).let {
+                if (status == LocationStatus.APPROXIMATE && it.status == EmergencyLocationStatus.CURRENT) {
+                    it.copy(status = EmergencyLocationStatus.LOW_ACCURACY)
+                } else {
+                    it
+                }
+            }
         }
-        dispatch(
-            EmergencyInput.LocationUpdated(
-                EmergencyLocation(
-                    latitude = location?.latitude,
-                    longitude = location?.longitude,
-                    accuracyMeters = location?.accuracyMeters,
-                    capturedAtMillis = location?.timestampMillis,
-                    source = "device",
-                    status = locationStatus,
-                    freshnessMillis = location?.let { now() - it.timestampMillis }
-                ),
-                now()
-            )
-        )
+        dispatch(EmergencyInput.LocationUpdated(evidence, now()))
 
+        // No fallback to the latest alert: it may belong to an earlier emergency,
+        // whose delivery proves nothing about this one.
         val alert = incidentId
             ?.takeIf { it > 0L }
             ?.let { id -> appState.alerts.firstOrNull { it.id == id } }
-            ?: appState.alerts.firstOrNull()
         val smsStatus = when (alert?.smsStatus) {
             "queued" -> AlertDeliveryStatus.QUEUED
             "sending" -> AlertDeliveryStatus.SENDING
@@ -116,6 +123,17 @@ class EmergencyFlowViewModel(
         if (smsStatus != null) {
             dispatch(EmergencyInput.GuardianDeliveryChanged("trusted_contacts", smsStatus, now()))
         }
+    }
+
+    /**
+     * The summary to send to guardians, once. The screen asks again whenever it
+     * is recreated, and a rotation must not text them a second time.
+     */
+    fun takePendingGuardianSummary(): String? {
+        val summary = mutableState.value.session.pendingGuardianSummary
+        if (summary == null || summary == lastGuardianSummary) return null
+        lastGuardianSummary = summary
+        return summary
     }
 
     fun selectInteraction(mode: InteractionMode) {
@@ -186,6 +204,7 @@ class EmergencyFlowViewModel(
         dispatch(EmergencyInput.EmergencyCallUiOpened(now()))
     }
 
+    /** Runs while the end control is held; [cancelSecureClosureHold] is called on release. */
     fun startSecureClosureHold(onClosed: () -> Unit) {
         closureHoldJob?.cancel()
         closureHoldJob = viewModelScope.launch {

@@ -1,11 +1,13 @@
 package com.kaval.app.presentation.screens
 
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,11 +34,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -57,6 +64,7 @@ import com.kaval.app.domain.model.InteractionMode
 import com.kaval.app.domain.model.SafetyAnswer
 import com.kaval.app.presentation.EmergencyFlowViewModel
 import com.kaval.app.presentation.KavalUiState
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -76,15 +84,28 @@ fun EmergencyFlowScreen(
     onGuardianUpdate: (String, String) -> Unit,
     onSafe: () -> Unit,
     onStopRecording: () -> Unit,
-    onMinimise: () -> Unit = {},
+    onMinimise: () -> Unit,
     flowViewModel: EmergencyFlowViewModel = viewModel()
 ) {
     BackHandler(enabled = true) {}
     val context = LocalContext.current
     val flow by flowViewModel.state.collectAsStateWithLifecycle()
 
+    val currentState by rememberUpdatedState(state)
+    val call112 = {
+        // Only record the call screen as opened when it really was.
+        if (context.openExternal(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112")), "No phone app found. Dial 112 from another phone.")) {
+            flowViewModel.markCallUiOpened()
+        }
+    }
+
     LaunchedEffect(incidentId) {
         flowViewModel.attachIncidentId(incidentId)
+        // A fix ages even when no new one arrives.
+        while (incidentId > 0L) {
+            delay(LOCATION_AGE_CHECK_MS)
+            flowViewModel.syncFromAppState(currentState, incidentId)
+        }
     }
 
     if (incidentId <= 0L) {
@@ -117,7 +138,7 @@ fun EmergencyFlowScreen(
     }
 
     LaunchedEffect(flow.session.pendingGuardianSummary) {
-        flow.session.pendingGuardianSummary?.let { summary ->
+        flowViewModel.takePendingGuardianSummary()?.let { summary ->
             onGuardianUpdate("GUARD_STATE_UPDATE", summary)
         }
     }
@@ -148,10 +169,7 @@ fun EmergencyFlowScreen(
                             onDiscreet = { flowViewModel.selectInteraction(InteractionMode.DISCREET) },
                             onSilent = { flowViewModel.selectInteraction(InteractionMode.SILENT_PASSIVE) },
                             onCannotRespond = flowViewModel::cannotRespondSafely,
-                            onCall112 = {
-                                flowViewModel.markCallUiOpened()
-                                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112")))
-                            }
+                            onCall112 = call112
                         )
                     }
                 }
@@ -174,10 +192,7 @@ fun EmergencyFlowScreen(
                     item {
                         SilentPassiveStep(
                             outputPolicy = flow.outputPolicy,
-                            onCall112 = {
-                                flowViewModel.markCallUiOpened()
-                                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112")))
-                            },
+                            onCall112 = call112,
                             onDanger = {
                                 flowViewModel.dangerWorsening()
                                 onGuardianUpdate(
@@ -240,7 +255,7 @@ fun EmergencyFlowScreen(
                             session = flow.session,
                             onDirections = {
                                 state.locationState.location?.mapsLink?.let { link ->
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+                                    context.openExternal(Intent(Intent.ACTION_VIEW, Uri.parse(link)), "No maps app found")
                                 }
                             },
                             onDanger = {
@@ -257,10 +272,7 @@ fun EmergencyFlowScreen(
             }
             item {
                 FooterActions(
-                    onCall112 = {
-                        flowViewModel.markCallUiOpened()
-                        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112")))
-                    },
+                    onCall112 = call112,
                     onStopRecording = onStopRecording,
                     onClosure = flowViewModel::requestClosure
                 )
@@ -304,7 +316,7 @@ private fun EmergencyStatusPanel(state: KavalUiState, session: EmergencySessionS
             StatusRow("112", emergencyServiceLabel(session))
             StatusRow(
                 "Live tracking",
-                if (state.trackingUploadState.active) "Updating" else "Starting or unavailable"
+                state.trackingUploadState.label(System.currentTimeMillis())
             )
             StatusRow(
                 "Audio evidence",
@@ -315,7 +327,7 @@ private fun EmergencyStatusPanel(state: KavalUiState, session: EmergencySessionS
 }
 
 @Composable
-private fun AutoProtectionStep(
+internal fun AutoProtectionStep(
     seconds: Int,
     onFull: () -> Unit,
     onDiscreet: () -> Unit,
@@ -542,29 +554,44 @@ private fun StabilisationStep(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ClosureStep(
+internal fun ClosureStep(
     holdSeconds: Int,
     onHold: () -> Unit,
     onHoldCancel: () -> Unit,
     onContinue: () -> Unit,
     onDanger: () -> Unit
 ) {
+    val currentOnHold by rememberUpdatedState(onHold)
+    val currentOnHoldCancel by rememberUpdatedState(onHoldCancel)
     EmergencyCard {
         Text("Are you safe enough to stop sharing?", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-        Text("A single tap will not end SOS. Long-press the end control and keep holding.", color = EmergencyMuted)
+        Text("A single tap will not end SOS. Press the end control and keep holding for three seconds.", color = EmergencyMuted)
         Surface(
             color = EmergencyRed,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(68.dp)
-                .combinedClickable(
-                    onClick = {},
-                    onLongClick = onHold
-                )
-                .semantics { contentDescription = "Hold to end SOS" }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onPress = {
+                            currentOnHold()
+                            tryAwaitRelease()
+                            currentOnHoldCancel()
+                        }
+                    )
+                }
+                .semantics {
+                    contentDescription = "Hold to end SOS"
+                    role = Role.Button
+                    // TalkBack cannot hold a finger down: its long-press action
+                    // starts the countdown, and "Cancel end request" stops it.
+                    onLongClick("End SOS after three seconds") {
+                        currentOnHold()
+                        true
+                    }
+                }
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Text(
@@ -652,6 +679,17 @@ private fun EmergencyGhostButton(
         Text(label, color = Color.White, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     }
 }
+
+/** Opens another app, or says so when the phone has none that can. */
+private fun Context.openExternal(intent: Intent, unavailableMessage: String): Boolean = try {
+    startActivity(intent)
+    true
+} catch (_: ActivityNotFoundException) {
+    Toast.makeText(this, unavailableMessage, Toast.LENGTH_LONG).show()
+    false
+}
+
+private const val LOCATION_AGE_CHECK_MS = 30_000L
 
 private fun nextHazard(session: EmergencySessionState): HazardType =
     GuardPlaybooks.nextRelevantHazard(session.guidanceMode, session.activeHazards)

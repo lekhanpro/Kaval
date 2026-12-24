@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.telephony.SmsManager
+import android.telephony.SmsMessage
 import com.kaval.app.KavalApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,42 +17,67 @@ class SmsDeliveryStatusReceiver : BroadcastReceiver() {
         val incidentId = intent.getLongExtra(EXTRA_INCIDENT_ID, -1L)
         val contactId = intent.getLongExtra(EXTRA_CONTACT_ID, -1L)
         val messageType = intent.getStringExtra(EXTRA_MESSAGE_TYPE) ?: return
-        val isFinalPart = intent.getBooleanExtra(EXTRA_FINAL_PART, false)
+        val partIndex = intent.getIntExtra(EXTRA_PART_INDEX, 0)
+        val partCount = intent.getIntExtra(EXTRA_PART_COUNT, 1)
         val carrierErrorCode = intent.getIntExtra("errorCode", Int.MIN_VALUE)
         if (incidentId < 0 || contactId < 0) return
-        if (!isFinalPart) return
 
-        val pendingResult = goAsync()
+        // Must be read before goAsync(): afterwards the receiver no longer owns
+        // the result and getResultCode() answers 0 for every broadcast.
+        val sendResult = resultCode
         val repository = (context.applicationContext as KavalApplication).repository
-        receiverScope.launch {
-            try {
-                when (intent.action) {
-                    ACTION_SMS_SENT -> {
-                        val isConfirmedOrDeviceAccepted =
-                            resultCode == Activity.RESULT_OK ||
-                                (resultCode == Activity.RESULT_CANCELED && carrierErrorCode == Int.MIN_VALUE)
-                        repository.updateSmsSent(
-                            incidentId = incidentId,
-                            contactId = contactId,
-                            messageType = messageType,
-                            status = if (isConfirmedOrDeviceAccepted) "SENT" else "FAILED",
-                            failureReason = if (isConfirmedOrDeviceAccepted) null else sentFailureReason(resultCode, carrierErrorCode),
-                            resultCode = resultCode
-                        )
-                    }
-                    ACTION_SMS_DELIVERED -> repository.updateSmsDelivery(
+        val update: suspend () -> Unit = when (intent.action) {
+            ACTION_SMS_SENT -> {
+                val accepted = sendResult == Activity.RESULT_OK
+                // One failed part breaks the message; only the last part proves
+                // that all of it was handed over.
+                if (accepted && partIndex != partCount - 1) return
+                suspend {
+                    repository.updateSmsSent(
                         incidentId = incidentId,
                         contactId = contactId,
                         messageType = messageType,
-                        status = if (resultCode == Activity.RESULT_OK) "DELIVERED" else "DELIVERY_UNKNOWN",
-                        failureReason = null,
-                        resultCode = resultCode
+                        status = if (accepted) SmsSentStatus.SENT else SmsSentStatus.FAILED,
+                        failureReason = if (accepted) {
+                            null
+                        } else {
+                            val part = if (partCount > 1) "Part ${partIndex + 1} of $partCount: " else ""
+                            part + sentFailureReason(sendResult, carrierErrorCode)
+                        },
+                        resultCode = sendResult
                     )
                 }
+            }
+            ACTION_SMS_DELIVERED -> {
+                val status = smsDeliveryStatus(intent.gsmReportStatus()) ?: return
+                suspend {
+                    repository.updateSmsDelivery(
+                        incidentId = incidentId,
+                        contactId = contactId,
+                        messageType = messageType,
+                        status = status,
+                        partIndex = partIndex,
+                        partCount = partCount
+                    )
+                }
+            }
+            else -> return
+        }
+
+        val pendingResult = goAsync()
+        receiverScope.launch {
+            try {
+                update()
             } finally {
                 pendingResult.finish()
             }
         }
+    }
+
+    private fun Intent.gsmReportStatus(): Int? {
+        if (getStringExtra("format") != SmsMessage.FORMAT_3GPP) return null
+        val pdu = getByteArrayExtra("pdu") ?: return null
+        return SmsMessage.createFromPdu(pdu, SmsMessage.FORMAT_3GPP)?.status
     }
 
     private fun sentFailureReason(code: Int, carrierErrorCode: Int): String {
@@ -78,7 +104,8 @@ class SmsDeliveryStatusReceiver : BroadcastReceiver() {
         const val EXTRA_INCIDENT_ID = "incident_id"
         const val EXTRA_CONTACT_ID = "contact_id"
         const val EXTRA_MESSAGE_TYPE = "message_type"
-        const val EXTRA_FINAL_PART = "final_part"
+        const val EXTRA_PART_INDEX = "part_index"
+        const val EXTRA_PART_COUNT = "part_count"
 
         private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }

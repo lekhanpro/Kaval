@@ -57,10 +57,10 @@ Current intended capabilities:
 - Open emergency mode immediately after SOS countdown.
 - Save emergency incident details locally.
 - Attempt SMS alerts to trusted contacts when Demo Mode is OFF.
-- Include the best available location in the emergency alert.
+- Include the best available location in the emergency alert, and say how old it is when it is not fresh.
 - Start live location sharing when backend configuration succeeds.
-- Provide a guardian web tracking link when a real tracking session exists.
-- Show live, stale, unavailable, safe, or expired tracking states.
+- Include a guardian web tracking link in the alert when live tracking is configured and allowed.
+- Show live, stale, connection-lost, unavailable, and ended tracking states.
 - Provide rule-based situation guidance after the emergency flow starts.
 - Support optional, visible, local audio evidence recording.
 - Let the user mark themselves safe and stop emergency tracking.
@@ -204,9 +204,9 @@ stateDiagram-v2
 
 ### Required Tools
 
-- Android Studio
-- JDK compatible with the Android Gradle Plugin
-- Android SDK
+- Android Studio, or the Android SDK command-line tools with platform 35
+- JDK 17
+- Node.js 24 or later for the guardian web and edge function tests
 - Physical Android phone for safety testing
 - Real SIM card for SMS validation
 - Supabase project for live tracking
@@ -215,8 +215,8 @@ stateDiagram-v2
 ### Clone and Build
 
 ```bash
-git clone https://github.com/your-username/kaval.git
-cd kaval
+git clone https://github.com/lekhanpro/Kaval.git
+cd Kaval
 ./gradlew assembleDebug --no-daemon
 ```
 
@@ -229,16 +229,33 @@ On Windows:
 A successful build only proves that the project compiles.  
 It does not prove that SOS, SMS, GPS, live tracking, or guardian alerts work in real conditions.
 
+### Run the Tests
+
+```bash
+./gradlew testDebugUnitTest lintDebug
+node --test "guardian-web/tests/*.test.mjs" "supabase/tests/*.test.mjs"
+```
+
+The tests never send an SMS, place a call, or contact Supabase. The Compose UI tests in `app/src/androidTest` need a
+device or emulator: `./gradlew connectedDebugAndroidTest`.
+
 ### Environment Configuration
 
-Depending on the current implementation, the project may require:
+The app builds and runs without any configuration. Live tracking, maps, and destination search stay off until these are
+set in the uncommitted `local.properties`:
 
-```text
-SUPABASE_URL
-SUPABASE_ANON_KEY
-GUARDIAN_WEB_BASE_URL
-MAPTILER_KEY
+```properties
+SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+SUPABASE_ANON_KEY=YOUR_PUBLISHABLE_KEY
+GUARDIAN_WEB_BASE_URL=https://YOUR_GUARDIAN_SITE
+MAPTILER_KEY=YOUR_MAPTILER_KEY
 ```
+
+The guardian site in `guardian-web/` reads `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `MAPTILER_KEY` from its hosting
+environment. Without `MAPTILER_KEY` it shows no map, but still gives the position and a Google Maps link. The edge
+functions in `supabase/functions/` need the secret `OPENROUTESERVICE_API_KEY`. See
+[docs/LIVE_TRACKING_SETUP.md](docs/LIVE_TRACKING_SETUP.md) for the full setup.
+
 ## Safety Validation
 
 A safety feature is not considered complete until it passes a physical-device test.

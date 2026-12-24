@@ -429,7 +429,7 @@ fun KavalActivityCard(
                         }
                         val statusColor = when (contact.displayStatus) {
                             "SENT", "DELIVERED" -> KavalColors.Safe
-                            "FAILED" -> KavalColors.Warning
+                            "FAILED", "NOT DELIVERED" -> KavalColors.Warning
                             else -> KavalColors.Trust
                         }
                         KavalStatusBadge(contact.displayStatus, statusColor)
@@ -456,19 +456,6 @@ private fun formatFileSize(bytes: Long): String {
         "%.1f KB".format(kilobytes)
     } else {
         "%.1f MB".format(kilobytes / 1024.0)
-    }
-}
-
-@Composable
-fun KavalRiskCard(title: String, description: String, color: Color, icon: ImageVector = Icons.Default.CheckCircle) {
-    KavalGlassCard {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = color)
-            Column {
-                Text(title, fontWeight = FontWeight.Bold)
-                Text(description, color = KavalColors.Muted)
-            }
-        }
     }
 }
 

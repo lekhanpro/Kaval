@@ -35,7 +35,7 @@ Deno.serve(async (req) => {
 
   let body: RouteEtaRequest
   try {
-    body = await req.json()
+    body = (await req.json()) ?? {}
   } catch {
     return json({ error: "Invalid JSON body" }, 400)
   }
@@ -161,8 +161,14 @@ function roundOne(value: number): number {
   return Math.round(value * 10) / 10
 }
 
-function sanitizeDestinationName(name: string | undefined): string {
-  const trimmed = (name ?? "Selected destination").trim()
+// The app asks for a new ETA as the user moves, so exact coordinates here would
+// add up to a movement history. Two decimals is roughly one kilometre.
+function coarse(value: number): number {
+  return Math.round(value * 100) / 100
+}
+
+function sanitizeDestinationName(name: unknown): string {
+  const trimmed = typeof name === "string" ? name.trim() : ""
   return trimmed.length > 0 ? trimmed.slice(0, 120) : "Selected destination"
 }
 
@@ -244,6 +250,20 @@ async function logEta(
 ): Promise<void> {
   if (!authorization.startsWith("Bearer ")) return
 
+  // Diagnostics only: a failed log write must not cost the user their route.
+  try {
+    await writeEtaLog(supabaseUrl, supabaseAnonKey, authorization, params)
+  } catch (error) {
+    console.error("route_eta_logs write failed:", error instanceof Error ? error.message : "unknown error")
+  }
+}
+
+async function writeEtaLog(
+  supabaseUrl: string,
+  supabaseAnonKey: string,
+  authorization: string,
+  params: Parameters<typeof logEta>[3],
+): Promise<void> {
   const userResponse = await fetch(`${supabaseUrl}/auth/v1/user`, {
     headers: {
       "apikey": supabaseAnonKey,
@@ -258,10 +278,10 @@ async function logEta(
   const payload = {
     user_id: userId,
     destination_name: params.destinationName,
-    start_lat: params.body.startLat,
-    start_lng: params.body.startLng,
-    end_lat: params.body.endLat,
-    end_lng: params.body.endLng,
+    start_lat: coarse(params.body.startLat!),
+    start_lng: coarse(params.body.startLng!),
+    end_lat: coarse(params.body.endLat!),
+    end_lng: coarse(params.body.endLng!),
     distance_km: params.distanceKm ?? null,
     eta_minutes: params.etaMinutes ?? null,
     source: params.source,

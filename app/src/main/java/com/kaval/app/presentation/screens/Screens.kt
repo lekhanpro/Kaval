@@ -16,7 +16,6 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -82,6 +81,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -101,7 +101,6 @@ import com.kaval.app.core.components.KavalActivityCard
 import com.kaval.app.core.components.KavalContactCard
 import com.kaval.app.core.components.KavalGlassCard
 import com.kaval.app.core.components.KavalPrimaryButton
-import com.kaval.app.core.components.KavalRiskCard
 import com.kaval.app.core.components.KavalSOSButton
 import com.kaval.app.core.components.KavalSecondaryButton
 import com.kaval.app.core.components.KavalSectionHeader
@@ -188,6 +187,7 @@ fun HomeScreen(
     onDismissReadinessDialog: () -> Unit,
     onFixReadiness: (ReadinessItem) -> Unit,
     onSos: () -> Unit,
+    onTestSos: () -> Unit,
     onSettings: () -> Unit,
     onFakeCall: () -> Unit,
     onRefresh: () -> Unit,
@@ -231,36 +231,9 @@ fun HomeScreen(
                 KavalSectionHeader("Quick actions")
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     QuickAction("Fake call", Icons.Default.Phone, Modifier.weight(1f), onFakeCall)
-                    QuickAction("Test SOS", Icons.Default.Warning, Modifier.weight(1f), onSos)
+                    QuickAction("Test SOS", Icons.Default.Warning, Modifier.weight(1f), onTestSos)
                 }
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun UnsafeSituationSheet(
-    onDismiss: () -> Unit,
-    onSafetyCall: () -> Unit,
-    onShareLocation: () -> Unit,
-    onSos: () -> Unit
-) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            KavalSectionHeader("What is happening?")
-            KavalSecondaryButton("Cab / auto feels unsafe", onSafetyCall, Modifier.fillMaxWidth())
-            KavalSecondaryButton("Someone is following me", onSos, Modifier.fillMaxWidth())
-            KavalSecondaryButton("I need an exit excuse", onSafetyCall, Modifier.fillMaxWidth())
-            KavalSecondaryButton("I want someone to know I'm monitored", onShareLocation, Modifier.fillMaxWidth())
-            KavalSecondaryButton("Share my live location", onShareLocation, Modifier.fillMaxWidth())
-            KavalPrimaryButton("Start safety call", onSafetyCall, Modifier.fillMaxWidth())
-            Spacer(Modifier.height(10.dp))
         }
     }
 }
@@ -1289,15 +1262,15 @@ fun GuardianModeSettingsScreen(
     state: KavalUiState,
     onBack: () -> Unit,
     onContacts: () -> Unit,
-    onGuardianModeChange: (Boolean) -> Unit
+    onGuardianModeChange: (Boolean) -> Unit,
+    onLiveLinkSharingChange: (Boolean) -> Unit
 ) {
-    var liveLinks by remember { mutableStateOf(true) }
     var journeyVisibility by remember { mutableStateOf(true) }
     Scaffold(topBar = { KavalTopBar("Guardian Mode Settings", onBack) }) { padding ->
         SettingsList(padding) {
             item { KavalSectionHeader("Guardian Mode Settings", "Local MVP controls for live tracking and journey visibility.") }
             item { ToggleCard("Guardian mode", state.journeyStatus, state.guardianModeActive, onGuardianModeChange) }
-            item { ToggleCard("Live-link sharing", "Guardian links can be included in SOS and journey SMS.", liveLinks) { liveLinks = it } }
+            item { ToggleCard("Live-link sharing", "Share live location during SOS and send guardians the link by SMS.", state.liveLinkSharingEnabled, onLiveLinkSharingChange) }
             item { ToggleCard("Journey visibility", "Show journey phase and ETA where technically available.", journeyVisibility) { journeyVisibility = it } }
             item {
                 KavalGlassCard {
@@ -1388,7 +1361,7 @@ fun PrivacyDataScreen(
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("Clear inactive logs?") },
-            text = { Text("This removes completed incident logs and SMS status rows from this device. Active emergency records are kept.") },
+            text = { Text("This removes completed incident logs and SMS status rows from this device. Active emergency records and incidents with a saved recording are kept.") },
             confirmButton = {
                 TextButton(onClick = { onClearInactiveLogs(); confirmClear = false }) { Text("Clear") }
             },
@@ -1844,7 +1817,8 @@ private fun android.content.Context.kavalVibrator(): Vibrator? {
 
 @Composable
 fun EmergencyCountdownScreen(onCancel: () -> Unit, onTriggered: () -> Unit) {
-    var count by remember { mutableIntStateOf(3) }
+    // Survives rotation: a phone being turned must not keep postponing the alert.
+    var count by rememberSaveable { mutableIntStateOf(3) }
     val context = LocalContext.current
     val view = LocalView.current
     DisposableEffect(Unit) {
@@ -1880,86 +1854,6 @@ fun EmergencyCountdownScreen(onCancel: () -> Unit, onTriggered: () -> Unit) {
             Text("Cancel if this was accidental.", color = Color.White.copy(alpha = 0.9f))
             KavalSecondaryButton("Cancel", onCancel)
         }
-    }
-}
-
-@Composable
-fun EmergencyModeScreen(state: KavalUiState, onStop: () -> Unit) {
-    BackHandler(enabled = true) {}
-    val context = LocalContext.current
-    val alert = state.alerts.firstOrNull()
-    var responseSeconds by remember(alert?.id) { mutableIntStateOf(15) }
-    var critical by remember(alert?.id) { mutableStateOf(false) }
-
-    LaunchedEffect(alert?.id, critical) {
-        if (!critical) {
-            while (responseSeconds > 0) {
-                delay(1_000L)
-                responseSeconds -= 1
-            }
-            critical = true
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .padding(18.dp)
-    ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        if (critical) "CRITICAL - UNABLE TO RESPOND" else "EMERGENCY ACTIVE",
-                        color = Color.White,
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Black
-                    )
-                    Text("Emergency ID: ${alert?.id ?: "Pending"}", color = Color.White.copy(alpha = 0.72f))
-                }
-            }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("SMS: ${alert?.smsStatus?.replace('_', ' ') ?: "queued"}", color = Color.White)
-                    Text("Sent: ${alert?.sentCount ?: 0}/${alert?.contactsAttempted ?: 0}  Delivered: ${alert?.deliveredCount ?: 0}  Failed: ${alert?.failedCount ?: 0}", color = Color.White.copy(alpha = 0.78f))
-                    Text("Location: ${alert?.locationLabel ?: "Checking location"}", color = Color.White)
-                    Text("Audio: ${if (alert?.audioFilePath != null) "Recording locally" else "Not recording"}", color = Color.White)
-                }
-            }
-            item {
-                if (!critical) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Are you able to respond?", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        KavalPrimaryButton("YES, I'M HERE", { critical = false }, Modifier.fillMaxWidth())
-                        KavalSecondaryButton("NO / CAN'T RESPOND", { critical = true }, Modifier.fillMaxWidth())
-                        Text("Auto-classifying in: ${responseSeconds.coerceAtLeast(0)}s", color = Color.White.copy(alpha = 0.78f))
-                    }
-                }
-            }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    KavalPrimaryButton("I AM SAFE", onStop, Modifier.fillMaxWidth(), emergency = false)
-                    KavalPrimaryButton("STILL IN DANGER", { critical = true }, Modifier.fillMaxWidth(), emergency = false)
-                    KavalPrimaryButton(
-                        "CALL 112",
-                        { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112"))) },
-                        Modifier.fillMaxWidth(),
-                        emergency = true
-                    )
-                    KavalSecondaryButton("Recording audio - Stop", { AudioRecordingStopper.stop(context) }, Modifier.fillMaxWidth())
-                }
-            }
-        }
-    }
-}
-
-private object AudioRecordingStopper {
-    fun stop(context: Context) {
-        com.kaval.app.service.KavalForegroundService.stopRecording(context)
     }
 }
 

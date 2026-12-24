@@ -1,6 +1,7 @@
 package com.kaval.app.presentation
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -26,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -72,6 +74,7 @@ import com.kaval.app.presentation.screens.SettingsScreen
 import com.kaval.app.presentation.screens.SosSettingsScreen
 import com.kaval.app.presentation.screens.TestSosScreen
 import com.kaval.app.service.KavalForegroundService
+import kotlinx.coroutines.flow.first
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,7 +93,7 @@ fun KavalApp(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val bottomRoutes = BottomNavItems.map { it.route }.toSet()
-    var pendingSmsPermissionGranted by remember { mutableStateOf(false) }
+    var emergencyIncidentId by rememberSaveable { mutableStateOf(-1L) }
     var showSmsExplanation by remember { mutableStateOf(false) }
     var showAudioExplanation by remember { mutableStateOf(false) }
     var showCoarseLocationExplanation by remember { mutableStateOf(false) }
@@ -185,6 +188,8 @@ fun KavalApp(
 
     fun enterEmergencyMode(incidentId: Long) {
         if (incidentId <= 0L) return
+        emergencyIncidentId = incidentId
+        if (navController.currentDestination?.route == KavalRoutes.EmergencyModePattern) return
         navController.navigate(KavalRoutes.emergencyMode(incidentId)) {
             popUpTo(KavalRoutes.Home)
         }
@@ -193,15 +198,21 @@ fun KavalApp(
     LaunchedEffect(openEmergencyIncidentId) {
         val incidentId = openEmergencyIncidentId
         if (incidentId != null && incidentId > 0L) {
-            enterEmergencyMode(incidentId)
+            navController.currentBackStackEntryFlow.first()
+            // Android delivers the notification's intent again when the activity is
+            // recreated, which must not reopen an emergency that has ended since.
+            if (sosViewModel.isEmergencyActive(incidentId)) enterEmergencyMode(incidentId)
             onEmergencyIntentConsumed()
         }
     }
 
-    fun triggerSos(smsPermissionGranted: Boolean, audioPermissionGranted: Boolean) {
-        sosViewModel.trigger(state, smsPermissionGranted, audioPermissionGranted) { incidentId ->
-            enterEmergencyMode(incidentId)
-        }
+    // An emergency stays open until it is securely ended, even if Android
+    // killed the app or the user opened it again from the launcher.
+    LaunchedEffect(Unit) {
+        val incidentId = sosViewModel.resumeActiveEmergency() ?: return@LaunchedEffect
+        // Navigating before the graph is set would crash on a cold start.
+        navController.currentBackStackEntryFlow.first()
+        enterEmergencyMode(incidentId)
     }
 
     fun hasRecordingPermissions(): Boolean {
@@ -217,54 +228,40 @@ fun KavalApp(
         return hasAudio && hasNotifications
     }
 
-    fun continueAfterSmsDecision(smsPermissionGranted: Boolean) {
-        pendingSmsPermissionGranted = smsPermissionGranted
-        if (!state.audioEvidenceEnabled) {
-            triggerSos(smsPermissionGranted, audioPermissionGranted = false)
-        } else if (hasRecordingPermissions()) {
-            triggerSos(smsPermissionGranted, audioPermissionGranted = true)
-        } else {
-            showAudioExplanation = true
-        }
+    /** Asked while SOS is already running, so an unanswered question delays nothing. */
+    fun offerAudioEvidence() {
+        if (state.audioEvidenceEnabled && !hasRecordingPermissions()) showAudioExplanation = true
     }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { grants ->
-        val audioGranted = grants[Manifest.permission.RECORD_AUDIO] == true
-        val notificationGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            grants[Manifest.permission.POST_NOTIFICATIONS] == true ||
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-        triggerSos(
-            smsPermissionGranted = pendingSmsPermissionGranted,
-            audioPermissionGranted = audioGranted && notificationGranted
-        )
+    ) {
+        if (hasRecordingPermissions()) sosViewModel.startAudioEvidence(state, emergencyIncidentId)
     }
 
     val smsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        continueAfterSmsDecision(granted)
+        if (granted) sosViewModel.sendSosSms(state, emergencyIncidentId)
+        offerAudioEvidence()
     }
 
     fun triggerEmergencyFlow() {
-        if (state.demoMode) {
-            triggerSos(smsPermissionGranted = false, audioPermissionGranted = false)
-            return
-        }
-
-        val hasSmsPermission = ContextCompat.checkSelfPermission(
+        val demo = state.demoMode
+        val smsGranted = !demo && ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.SEND_SMS
         ) == PackageManager.PERMISSION_GRANTED
+        val audioGranted = !demo && state.audioEvidenceEnabled && hasRecordingPermissions()
 
-        if (hasSmsPermission) {
-            continueAfterSmsDecision(smsPermissionGranted = true)
-        } else {
-            showSmsExplanation = true
+        // Protection starts first, with whatever is already allowed.
+        sosViewModel.trigger(state, smsGranted, audioGranted) { incidentId ->
+            enterEmergencyMode(incidentId)
+            when {
+                demo -> Unit
+                !smsGranted -> showSmsExplanation = true
+                else -> offerAudioEvidence()
+            }
         }
     }
     KavalTheme(settings = state.appearance) {
@@ -307,6 +304,7 @@ fun KavalApp(
                         onDismissReadinessDialog = readinessViewModel::dismissDialog,
                         onFixReadiness = { applyReadinessFix(it) },
                         onSos = { navController.navigate(KavalRoutes.Countdown) },
+                        onTestSos = { navController.navigate(KavalRoutes.TestSos) },
                         onSettings = { navController.navigate(KavalRoutes.Settings) },
                         onFakeCall = { navController.navigate(KavalRoutes.FakeCall) },
                         onRefresh = {
@@ -401,7 +399,8 @@ fun KavalApp(
                         state = state,
                         onBack = { navigateBack() },
                         onContacts = { navController.navigate(KavalRoutes.Contacts) },
-                        onGuardianModeChange = viewModel::setGuardianMode
+                        onGuardianModeChange = viewModel::setGuardianMode,
+                        onLiveLinkSharingChange = viewModel::setLiveLinkSharingEnabled
                     )
                 }
                 composable(KavalRoutes.SafetyPreferences) {
@@ -464,10 +463,13 @@ fun KavalApp(
                         onGuardianUpdate = { type, message ->
                             sosViewModel.sendGuardianUpdate(state, type, message)
                         },
+                        onMinimise = { (context as? Activity)?.moveTaskToBack(true) },
                         onSafe = {
+                            showSmsExplanation = false
+                            showAudioExplanation = false
                             sosViewModel.sendGuardianUpdate(
                                 state,
-                                "I_AM_SAFE",
+                                SosViewModel.SAFE_MESSAGE_TYPE,
                                 "${state.profile.name.ifBlank { "Kaval user" }} confirmed they are safe. Emergency monitoring can stop."
                             )
                             sosViewModel.completeTrackingSession()
@@ -518,28 +520,25 @@ fun KavalApp(
     if (showSmsExplanation) {
         ModalBottomSheet(onDismissRequest = {
             showSmsExplanation = false
-            continueAfterSmsDecision(smsPermissionGranted = false)
+            offerAudioEvidence()
         }) {
             PermissionExplanationContent(
                 title = "Allow emergency SMS?",
-                reason = "Kaval uses SMS only when a real SOS is triggered. If denied, Emergency Mode still opens, but trusted contacts will not receive the cellular alert.",
+                reason = "Emergency Mode is running, but your trusted contacts have not been alerted. Kaval needs SMS permission to send them the alert now.",
                 onAllow = {
                     showSmsExplanation = false
                     smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
                 },
                 onDismiss = {
                     showSmsExplanation = false
-                    continueAfterSmsDecision(smsPermissionGranted = false)
+                    offerAudioEvidence()
                 }
             )
         }
     }
 
     if (showAudioExplanation) {
-        ModalBottomSheet(onDismissRequest = {
-            showAudioExplanation = false
-            triggerSos(pendingSmsPermissionGranted, audioPermissionGranted = false)
-        }) {
+        ModalBottomSheet(onDismissRequest = { showAudioExplanation = false }) {
             PermissionExplanationContent(
                 title = "Record local SOS evidence?",
                 reason = "Kaval records audio only after a real SOS so you have local evidence. A persistent notification stays visible, recording stops after 10 minutes, and the file never leaves this device unless you share it.",
@@ -553,10 +552,7 @@ fun KavalApp(
                     }.toTypedArray()
                     audioPermissionLauncher.launch(permissions)
                 },
-                onDismiss = {
-                    showAudioExplanation = false
-                    triggerSos(pendingSmsPermissionGranted, audioPermissionGranted = false)
-                }
+                onDismiss = { showAudioExplanation = false }
             )
         }
     }

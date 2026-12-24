@@ -1,5 +1,8 @@
 # MVP Scope
 
+> This is the scope of the first mock build, kept for history. The app has since gained real SMS alerts, live
+> location and a guardian page. See [SOS_FLOW.md](SOS_FLOW.md) for what SOS does today.
+
 ## Included
 
 - Home dashboard
