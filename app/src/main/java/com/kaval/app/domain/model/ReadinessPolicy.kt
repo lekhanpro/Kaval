@@ -96,7 +96,7 @@ object ReadinessPolicy {
             AlertDeliveryStatus.ACKNOWLEDGED -> ReadinessItem(
                 check = check,
                 state = ReadinessState.READY,
-                detail = "A guardian acknowledged the last alert."
+                detail = "The last alert reached a guardian's phone."
             )
             else -> guardianAwaitingAcknowledgement(input, check)
         }

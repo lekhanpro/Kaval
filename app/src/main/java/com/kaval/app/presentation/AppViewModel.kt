@@ -274,7 +274,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         safetyModes.value = current.copy(
             guardianModeActive = enabled,
             passiveSafetyActive = if (enabled) true else current.passiveSafetyActive,
-            journeyStatus = if (enabled) "Guardian is watching your route" else if (current.journeyActive) current.journeyStatus else "No journey active"
+            journeyStatus = if (enabled) "On. Guardians are contacted only when you start SOS." else if (current.journeyActive) current.journeyStatus else "No journey active"
         )
     }
 
@@ -283,7 +283,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         safetyModes.value = current.copy(
             passiveSafetyActive = enabled,
             journeyStatus = if (enabled && !current.journeyActive) {
-                "Passive monitoring active"
+                "On. Kaval does not monitor in the background yet."
             } else if (!enabled && !current.journeyActive) {
                 "No journey active"
             } else {
