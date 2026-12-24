@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and later. SOS recordings are promised to stay on this phone, and
+     the tracking identity must not be shared between two phones. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="sos/" />
+        <exclude domain="file" path="sos_recordings/" />
+        <exclude domain="sharedpref" path="kaval_supabase_session.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="sos/" />
+        <exclude domain="file" path="sos_recordings/" />
+        <exclude domain="sharedpref" path="kaval_supabase_session.xml" />
+    </device-transfer>
+</data-extraction-rules>
