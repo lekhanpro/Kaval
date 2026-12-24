@@ -16,7 +16,6 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -101,7 +100,6 @@ import com.kaval.app.core.components.KavalActivityCard
 import com.kaval.app.core.components.KavalContactCard
 import com.kaval.app.core.components.KavalGlassCard
 import com.kaval.app.core.components.KavalPrimaryButton
-import com.kaval.app.core.components.KavalRiskCard
 import com.kaval.app.core.components.KavalSOSButton
 import com.kaval.app.core.components.KavalSecondaryButton
 import com.kaval.app.core.components.KavalSectionHeader
@@ -234,33 +232,6 @@ fun HomeScreen(
                     QuickAction("Test SOS", Icons.Default.Warning, Modifier.weight(1f), onSos)
                 }
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun UnsafeSituationSheet(
-    onDismiss: () -> Unit,
-    onSafetyCall: () -> Unit,
-    onShareLocation: () -> Unit,
-    onSos: () -> Unit
-) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            KavalSectionHeader("What is happening?")
-            KavalSecondaryButton("Cab / auto feels unsafe", onSafetyCall, Modifier.fillMaxWidth())
-            KavalSecondaryButton("Someone is following me", onSos, Modifier.fillMaxWidth())
-            KavalSecondaryButton("I need an exit excuse", onSafetyCall, Modifier.fillMaxWidth())
-            KavalSecondaryButton("I want someone to know I'm monitored", onShareLocation, Modifier.fillMaxWidth())
-            KavalSecondaryButton("Share my live location", onShareLocation, Modifier.fillMaxWidth())
-            KavalPrimaryButton("Start safety call", onSafetyCall, Modifier.fillMaxWidth())
-            Spacer(Modifier.height(10.dp))
         }
     }
 }
@@ -1880,86 +1851,6 @@ fun EmergencyCountdownScreen(onCancel: () -> Unit, onTriggered: () -> Unit) {
             Text("Cancel if this was accidental.", color = Color.White.copy(alpha = 0.9f))
             KavalSecondaryButton("Cancel", onCancel)
         }
-    }
-}
-
-@Composable
-fun EmergencyModeScreen(state: KavalUiState, onStop: () -> Unit) {
-    BackHandler(enabled = true) {}
-    val context = LocalContext.current
-    val alert = state.alerts.firstOrNull()
-    var responseSeconds by remember(alert?.id) { mutableIntStateOf(15) }
-    var critical by remember(alert?.id) { mutableStateOf(false) }
-
-    LaunchedEffect(alert?.id, critical) {
-        if (!critical) {
-            while (responseSeconds > 0) {
-                delay(1_000L)
-                responseSeconds -= 1
-            }
-            critical = true
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .padding(18.dp)
-    ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        if (critical) "CRITICAL - UNABLE TO RESPOND" else "EMERGENCY ACTIVE",
-                        color = Color.White,
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Black
-                    )
-                    Text("Emergency ID: ${alert?.id ?: "Pending"}", color = Color.White.copy(alpha = 0.72f))
-                }
-            }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("SMS: ${alert?.smsStatus?.replace('_', ' ') ?: "queued"}", color = Color.White)
-                    Text("Sent: ${alert?.sentCount ?: 0}/${alert?.contactsAttempted ?: 0}  Delivered: ${alert?.deliveredCount ?: 0}  Failed: ${alert?.failedCount ?: 0}", color = Color.White.copy(alpha = 0.78f))
-                    Text("Location: ${alert?.locationLabel ?: "Checking location"}", color = Color.White)
-                    Text("Audio: ${if (alert?.audioFilePath != null) "Recording locally" else "Not recording"}", color = Color.White)
-                }
-            }
-            item {
-                if (!critical) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Are you able to respond?", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        KavalPrimaryButton("YES, I'M HERE", { critical = false }, Modifier.fillMaxWidth())
-                        KavalSecondaryButton("NO / CAN'T RESPOND", { critical = true }, Modifier.fillMaxWidth())
-                        Text("Auto-classifying in: ${responseSeconds.coerceAtLeast(0)}s", color = Color.White.copy(alpha = 0.78f))
-                    }
-                }
-            }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    KavalPrimaryButton("I AM SAFE", onStop, Modifier.fillMaxWidth(), emergency = false)
-                    KavalPrimaryButton("STILL IN DANGER", { critical = true }, Modifier.fillMaxWidth(), emergency = false)
-                    KavalPrimaryButton(
-                        "CALL 112",
-                        { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112"))) },
-                        Modifier.fillMaxWidth(),
-                        emergency = true
-                    )
-                    KavalSecondaryButton("Recording audio - Stop", { AudioRecordingStopper.stop(context) }, Modifier.fillMaxWidth())
-                }
-            }
-        }
-    }
-}
-
-private object AudioRecordingStopper {
-    fun stop(context: Context) {
-        com.kaval.app.service.KavalForegroundService.stopRecording(context)
     }
 }
 

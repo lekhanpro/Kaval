@@ -459,19 +459,6 @@ private fun formatFileSize(bytes: Long): String {
     }
 }
 
-@Composable
-fun KavalRiskCard(title: String, description: String, color: Color, icon: ImageVector = Icons.Default.CheckCircle) {
-    KavalGlassCard {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = color)
-            Column {
-                Text(title, fontWeight = FontWeight.Bold)
-                Text(description, color = KavalColors.Muted)
-            }
-        }
-    }
-}
-
 val BottomNavItems = listOf(
     KavalNavItem("home", "Home", Icons.Default.Home),
     KavalNavItem("map", "Maps", Icons.Default.Map),
