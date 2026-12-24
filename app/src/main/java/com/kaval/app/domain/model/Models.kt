@@ -92,6 +92,7 @@ data class SmsContactStatus(
         get() = when {
             sentStatus == "FAILED" -> "FAILED"
             deliveryStatus == "DELIVERED" -> "DELIVERED"
+            deliveryStatus == "NOT_DELIVERED" -> "NOT DELIVERED"
             sentStatus == "SENT" && deliveryStatus == "DELIVERY_UNKNOWN" -> "DELIVERY UNKNOWN"
             sentStatus == "SENT" -> "SENT"
             else -> "PENDING"

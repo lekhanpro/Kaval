@@ -103,10 +103,10 @@ class KavalRepository(
         contactId: Long,
         messageType: String,
         status: String,
-        failureReason: String?,
-        resultCode: Int
+        partIndex: Int,
+        partCount: Int
     ) = incidentDao.updateDeliveryAndSummary(
-        incidentId, contactId, messageType, status, failureReason, resultCode
+        incidentId, contactId, messageType, status, partIndex, partCount
     )
 
     suspend fun setIncidentAudioPath(incidentId: Long, path: String?) {

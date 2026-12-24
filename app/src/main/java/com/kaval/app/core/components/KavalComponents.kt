@@ -429,7 +429,7 @@ fun KavalActivityCard(
                         }
                         val statusColor = when (contact.displayStatus) {
                             "SENT", "DELIVERED" -> KavalColors.Safe
-                            "FAILED" -> KavalColors.Warning
+                            "FAILED", "NOT DELIVERED" -> KavalColors.Warning
                             else -> KavalColors.Trust
                         }
                         KavalStatusBadge(contact.displayStatus, statusColor)

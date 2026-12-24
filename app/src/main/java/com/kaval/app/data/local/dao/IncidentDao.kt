@@ -9,6 +9,7 @@ import com.kaval.app.data.local.entities.ActiveEmergencySessionEntity
 import com.kaval.app.data.local.entities.IncidentEntity
 import com.kaval.app.data.local.entities.IncidentWithContacts
 import com.kaval.app.data.local.entities.SmsDeliveryEntity
+import com.kaval.app.data.sms.SmsDeliveryStatus
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -32,20 +33,15 @@ interface IncidentDao {
     @Query("DELETE FROM active_emergency_sessions WHERE slotId = 1")
     suspend fun clearActiveEmergencySession()
 
+    /** Each row is one attempt, so a failed part is final: a later part cannot turn it into SENT. */
     @Query("""
         UPDATE sms_deliveries SET
-            sentStatus = CASE
-                WHEN :status = 'SENT' THEN 'SENT'
-                WHEN sentStatus = 'SENT' THEN sentStatus
-                ELSE :status
-            END,
+            sentStatus = :status,
             sentAtEpochMillis = :timestamp,
-            failureReason = CASE
-                WHEN :status = 'SENT' THEN NULL
-                ELSE :failureReason
-            END,
+            failureReason = :failureReason,
             resultCode = :resultCode
         WHERE incidentId = :incidentId AND contactId = :contactId AND messageType = :messageType
+            AND sentStatus != 'FAILED'
     """)
     suspend fun updateSentStatus(
         incidentId: Long,
@@ -57,26 +53,45 @@ interface IncidentDao {
         resultCode: Int
     )
 
+    /** The message counts as delivered only once every part has its own confirmation. */
     @Query("""
         UPDATE sms_deliveries SET
-            deliveryStatus = CASE WHEN deliveryStatus = 'DELIVERY_UNKNOWN' THEN deliveryStatus ELSE :status END,
-            deliveredAtEpochMillis = :timestamp,
-            failureReason = CASE
-                WHEN :status = 'DELIVERED' THEN NULL
-                WHEN :failureReason IS NOT NULL THEN :failureReason
-                ELSE failureReason
+            deliveredParts = deliveredParts | :partBit,
+            deliveryStatus = CASE
+                WHEN (deliveredParts | :partBit) = :allParts THEN 'DELIVERED'
+                ELSE deliveryStatus
             END,
-            resultCode = :resultCode
-        WHERE incidentId = :incidentId AND contactId = :contactId AND messageType = :messageType AND sentStatus != 'FAILED'
+            deliveredAtEpochMillis = CASE
+                WHEN (deliveredParts | :partBit) = :allParts THEN :timestamp
+                ELSE deliveredAtEpochMillis
+            END
+        WHERE incidentId = :incidentId AND contactId = :contactId AND messageType = :messageType
+            AND sentStatus != 'FAILED' AND deliveryStatus != 'NOT_DELIVERED'
     """)
-    suspend fun updateDeliveryStatus(
+    suspend fun markPartDelivered(
         incidentId: Long,
         contactId: Long,
         messageType: String,
-        status: String,
-        timestamp: Long,
-        failureReason: String?,
-        resultCode: Int
+        partBit: Long,
+        allParts: Long,
+        timestamp: Long
+    )
+
+    @Query("""
+        UPDATE sms_deliveries SET
+            deliveryStatus = :status,
+            failureReason = CASE
+                WHEN :status = 'NOT_DELIVERED' THEN 'The carrier reported that the message was not delivered'
+                ELSE failureReason
+            END
+        WHERE incidentId = :incidentId AND contactId = :contactId AND messageType = :messageType
+            AND sentStatus != 'FAILED' AND deliveryStatus NOT IN ('DELIVERED', 'NOT_DELIVERED')
+    """)
+    suspend fun markPartNotConfirmed(
+        incidentId: Long,
+        contactId: Long,
+        messageType: String,
+        status: String
     )
 
     @Query("UPDATE incident_log SET audioFilePath = :path WHERE id = :incidentId")
@@ -117,10 +132,21 @@ interface IncidentDao {
         contactId: Long,
         messageType: String,
         status: String,
-        failureReason: String?,
-        resultCode: Int
+        partIndex: Int,
+        partCount: Int
     ) {
-        updateDeliveryStatus(incidentId, contactId, messageType, status, System.currentTimeMillis(), failureReason, resultCode)
+        if (status == SmsDeliveryStatus.DELIVERED) {
+            markPartDelivered(
+                incidentId = incidentId,
+                contactId = contactId,
+                messageType = messageType,
+                partBit = 1L shl partIndex,
+                allParts = (1L shl partCount) - 1L,
+                timestamp = System.currentTimeMillis()
+            )
+        } else {
+            markPartNotConfirmed(incidentId, contactId, messageType, status)
+        }
         refreshSummary(incidentId)
     }
 

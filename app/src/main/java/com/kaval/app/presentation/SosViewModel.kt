@@ -3,6 +3,7 @@ package com.kaval.app.presentation
 import android.app.Application
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Build
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import androidx.lifecycle.AndroidViewModel
@@ -273,14 +274,19 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
             putExtra(SmsDeliveryStatusReceiver.EXTRA_INCIDENT_ID, incidentId)
             putExtra(SmsDeliveryStatusReceiver.EXTRA_CONTACT_ID, contactId)
             putExtra(SmsDeliveryStatusReceiver.EXTRA_MESSAGE_TYPE, messageType)
-            putExtra(SmsDeliveryStatusReceiver.EXTRA_FINAL_PART, partIndex == partCount - 1)
+            putExtra(SmsDeliveryStatusReceiver.EXTRA_PART_INDEX, partIndex)
+            putExtra(SmsDeliveryStatusReceiver.EXTRA_PART_COUNT, partCount)
         }
+        // Android adds the carrier's delivery report to the intent when it fires,
+        // which an immutable PendingIntent silently drops. The intent names our
+        // own unexported receiver, so nothing else can receive or redirect it.
+        val mutability = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
         val requestCode = listOf(action, incidentId, contactId, partIndex).hashCode()
         return PendingIntent.getBroadcast(
             app,
             requestCode,
             intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or mutability
         )
     }
 
