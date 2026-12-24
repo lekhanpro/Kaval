@@ -199,7 +199,9 @@ fun KavalApp(
         val incidentId = openEmergencyIncidentId
         if (incidentId != null && incidentId > 0L) {
             navController.currentBackStackEntryFlow.first()
-            enterEmergencyMode(incidentId)
+            // Android delivers the notification's intent again when the activity is
+            // recreated, which must not reopen an emergency that has ended since.
+            if (sosViewModel.isEmergencyActive(incidentId)) enterEmergencyMode(incidentId)
             onEmergencyIntentConsumed()
         }
     }

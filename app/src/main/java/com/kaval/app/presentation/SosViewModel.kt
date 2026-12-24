@@ -46,7 +46,7 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
     ) = viewModelScope.launch {
         val latestLocationState = locationTracker.state.value
         val location = latestLocationState.location
-        val contacts = state.smsReadyContacts()
+        val contacts = state.contacts.smsReady()
         val permissionStatus = if (state.demoMode) "not_required" else if (smsPermissionGranted) "granted" else "denied"
         val initialSmsStatus = when {
             state.demoMode -> "demo_blocked"
@@ -161,9 +161,13 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Sends the SOS message of [incidentId] once the user has granted SMS permission during the emergency. */
     fun sendSosSms(state: KavalUiState, incidentId: Long) = viewModelScope.launch {
-        val contacts = state.smsReadyContacts()
-        if (state.demoMode || contacts.isEmpty() || !repository.isEmergencyActive(incidentId)) return@launch
-        val message = state.alerts.firstOrNull { it.id == incidentId }?.message ?: return@launch
+        if (!repository.isEmergencyActive(incidentId)) return@launch
+        // Read from storage: Android may have recreated the app behind its own
+        // permission dialog, and then the screen state is not loaded yet.
+        val incident = repository.alerts.first().firstOrNull { it.id == incidentId } ?: return@launch
+        val contacts = repository.contacts.first().smsReady()
+        if (incident.isDemo || contacts.isEmpty()) return@launch
+        val message = incident.message
         // Also guards against sending the same SOS twice.
         if (!repository.markSmsPermissionGranted(incidentId)) return@launch
         sendMultipartSms(incidentId, contacts, message, MESSAGE_TYPE)
@@ -188,6 +192,8 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
     }
+
+    suspend fun isEmergencyActive(incidentId: Long): Boolean = repository.isEmergencyActive(incidentId)
 
     /**
      * After the app was killed and reopened, returns the emergency that is
@@ -216,7 +222,7 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
         messageType: String,
         update: String
     ) = viewModelScope.launch {
-        val contacts = state.smsReadyContacts()
+        val contacts = state.contacts.smsReady()
         if (state.demoMode || contacts.isEmpty()) return@launch
 
         // A guardian update is worth more than a perfect fix: refreshing can take
@@ -324,8 +330,8 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun KavalUiState.smsReadyContacts(): List<Pair<TrustedContact, String>> =
-        contacts.mapNotNull { contact ->
+    private fun List<TrustedContact>.smsReady(): List<Pair<TrustedContact, String>> =
+        mapNotNull { contact ->
             EmergencySms.normalizePhoneNumber(contact.phoneNumber)?.let { contact to it }
         }
 

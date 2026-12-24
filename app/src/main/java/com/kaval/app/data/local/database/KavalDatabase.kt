@@ -157,6 +157,18 @@ abstract class KavalDatabase : RoomDatabase() {
         private val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE sms_deliveries ADD COLUMN deliveredParts INTEGER NOT NULL DEFAULT 0")
+                // From this version on, a stored session reopens the emergency when the app
+                // starts. Earlier versions could leave one behind, so drop those the user has
+                // ended and those older than a tracking session can last on the server.
+                db.execSQL("""
+                    DELETE FROM active_emergency_sessions
+                    WHERE updatedAtMillis < (CAST(strftime('%s', 'now') AS INTEGER) - 12 * 60 * 60) * 1000
+                        OR EXISTS (
+                            SELECT 1 FROM incident_log
+                            WHERE type = 'Emergency Mode' AND status = 'Completed'
+                                AND timestamp >= active_emergency_sessions.createdAtMillis
+                        )
+                """.trimIndent())
             }
         }
 
