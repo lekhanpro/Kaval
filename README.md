@@ -233,7 +233,7 @@ It does not prove that SOS, SMS, GPS, live tracking, or guardian alerts work in 
 
 ```bash
 ./gradlew testDebugUnitTest lintDebug
-node --test guardian-web/tests supabase/tests
+node --test "guardian-web/tests/*.test.mjs" "supabase/tests/*.test.mjs"
 ```
 
 The tests never send an SMS, place a call, or contact Supabase. The Compose UI tests in `app/src/androidTest` need a
