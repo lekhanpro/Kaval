@@ -39,15 +39,21 @@ const elements = {
 // Always settles: a request that hangs would otherwise stop the polling and
 // leave an old position on screen labelled live.
 async function requestJson(url, options, failureMessage) {
+  // Not AbortSignal.timeout(): older phones, such as those on iOS 15, lack it,
+  // and every request would fail there.
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     const response = await fetch(url, {
       ...options,
       cache: "no-store",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      signal: controller.signal
     });
     if (response.ok) return await response.json();
   } catch {
     // Network failure, timeout or malformed body: reported below.
+  } finally {
+    window.clearTimeout(timer);
   }
   throw new Error(failureMessage);
 }
