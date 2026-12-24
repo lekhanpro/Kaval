@@ -4,9 +4,17 @@ import android.app.Application
 import androidx.lifecycle.SavedStateHandle
 import com.kaval.app.KavalApplication
 import com.kaval.app.data.repository.KavalRepository
+import com.kaval.app.domain.model.AlertDeliveryStatus
+import com.kaval.app.domain.model.EmergencyAlert
 import com.kaval.app.domain.model.EmergencyInput
+import com.kaval.app.domain.model.EmergencyLocationStatus
+import com.kaval.app.domain.model.ImmediateNeed
 import com.kaval.app.domain.model.IncidentLifecycle
 import com.kaval.app.domain.model.InteractionMode
+import com.kaval.app.domain.model.KavalLocation
+import com.kaval.app.domain.model.KavalLocationState
+import com.kaval.app.domain.model.LocationPermissionLevel
+import com.kaval.app.domain.model.LocationStatus
 import com.kaval.app.domain.model.PassiveModeReason
 import com.kaval.app.domain.model.RiskLevel
 import io.mockk.every
@@ -18,6 +26,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
@@ -263,5 +272,83 @@ class EmergencyFlowViewModelTest {
         testDispatcher.scheduler.runCurrent()
         
         assertEquals(0, viewModel.state.value.responseSeconds)
+    }
+
+    @Test
+    fun locationIsCurrentOnlyWhileItsFixIsFresh() {
+        var clock = 1_000_000L
+        val viewModel = EmergencyFlowViewModel(application, savedStateHandle) { clock }
+        val fix = KavalLocation(12.5, 77.5, 10f, clock, "test", "link")
+        fun statusFor(status: LocationStatus, location: KavalLocation? = fix): EmergencyLocationStatus {
+            viewModel.syncFromAppState(
+                KavalUiState(locationState = KavalLocationState(location, LocationPermissionLevel.PRECISE, status))
+            )
+            return viewModel.state.value.session.location.status
+        }
+
+        assertEquals(EmergencyLocationStatus.CURRENT, statusFor(LocationStatus.LIVE))
+        assertEquals(EmergencyLocationStatus.LAST_KNOWN, statusFor(LocationStatus.WAITING_FOR_GPS))
+        assertEquals(EmergencyLocationStatus.LOW_ACCURACY, statusFor(LocationStatus.LIVE, fix.copy(accuracyMeters = 300f)))
+        assertEquals(EmergencyLocationStatus.LOW_ACCURACY, statusFor(LocationStatus.APPROXIMATE))
+        assertEquals(EmergencyLocationStatus.ACQUIRING, statusFor(LocationStatus.WAITING_FOR_GPS, null))
+        assertEquals(EmergencyLocationStatus.UNAVAILABLE, statusFor(LocationStatus.UNAVAILABLE, null))
+
+        clock += 121_000L
+        assertEquals(EmergencyLocationStatus.STALE, statusFor(LocationStatus.LIVE))
+    }
+
+    @Test
+    fun deliveryOfAnEarlierIncidentIsNotClaimedForThisOne() {
+        val viewModel = EmergencyFlowViewModel(application, savedStateHandle)
+        val earlier = EmergencyAlert(
+            id = 1L,
+            type = "SOS",
+            timestamp = 1_000L,
+            status = "Completed",
+            locationLabel = "Location attached",
+            contactsNotified = 1,
+            isDemo = false,
+            smsStatus = "delivered"
+        )
+        fun statusWith(vararg alerts: EmergencyAlert): AlertDeliveryStatus {
+            viewModel.syncFromAppState(KavalUiState(alerts = alerts.toList()), incidentId = 2L)
+            return viewModel.state.value.session.communication.guardianAlertStatus
+        }
+
+        // The new incident can reach the screen before its own row does.
+        assertNotEquals(AlertDeliveryStatus.DELIVERED, statusWith(earlier))
+        assertEquals(AlertDeliveryStatus.QUEUED, statusWith(earlier.copy(id = 2L, smsStatus = "queued"), earlier))
+    }
+
+    @Test
+    fun guardianSummaryIsHandedOutOncePerNeed() {
+        val viewModel = EmergencyFlowViewModel(application, savedStateHandle)
+        assertNull(viewModel.takePendingGuardianSummary())
+
+        viewModel.selectNeed(ImmediateNeed.CANNOT_MOVE)
+        assertNotNull(viewModel.takePendingGuardianSummary())
+        assertNull("A recreated screen must not text guardians again", viewModel.takePendingGuardianSummary())
+
+        viewModel.selectNeed(ImmediateNeed.INJURY_HELP)
+        assertNotNull(viewModel.takePendingGuardianSummary())
+    }
+
+    @Test
+    fun releasingTheEndControlEarlyKeepsSosActive() {
+        val viewModel = EmergencyFlowViewModel(application, savedStateHandle)
+        var closed = false
+        viewModel.requestClosure()
+
+        viewModel.startSecureClosureHold { closed = true }
+        testDispatcher.scheduler.advanceTimeBy(2_900L)
+        viewModel.cancelSecureClosureHold()
+        testDispatcher.scheduler.advanceTimeBy(10_000L)
+        assertEquals(false, closed)
+        assertEquals(IncidentLifecycle.CLOSURE_PENDING, viewModel.state.value.session.lifecycle)
+
+        viewModel.startSecureClosureHold { closed = true }
+        testDispatcher.scheduler.advanceTimeBy(3_001L)
+        assertEquals(true, closed)
+        assertEquals(IncidentLifecycle.CLOSED, viewModel.state.value.session.lifecycle)
     }
 }

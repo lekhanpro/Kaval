@@ -81,6 +81,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -186,6 +187,7 @@ fun HomeScreen(
     onDismissReadinessDialog: () -> Unit,
     onFixReadiness: (ReadinessItem) -> Unit,
     onSos: () -> Unit,
+    onTestSos: () -> Unit,
     onSettings: () -> Unit,
     onFakeCall: () -> Unit,
     onRefresh: () -> Unit,
@@ -229,7 +231,7 @@ fun HomeScreen(
                 KavalSectionHeader("Quick actions")
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     QuickAction("Fake call", Icons.Default.Phone, Modifier.weight(1f), onFakeCall)
-                    QuickAction("Test SOS", Icons.Default.Warning, Modifier.weight(1f), onSos)
+                    QuickAction("Test SOS", Icons.Default.Warning, Modifier.weight(1f), onTestSos)
                 }
             }
         }
@@ -1260,15 +1262,15 @@ fun GuardianModeSettingsScreen(
     state: KavalUiState,
     onBack: () -> Unit,
     onContacts: () -> Unit,
-    onGuardianModeChange: (Boolean) -> Unit
+    onGuardianModeChange: (Boolean) -> Unit,
+    onLiveLinkSharingChange: (Boolean) -> Unit
 ) {
-    var liveLinks by remember { mutableStateOf(true) }
     var journeyVisibility by remember { mutableStateOf(true) }
     Scaffold(topBar = { KavalTopBar("Guardian Mode Settings", onBack) }) { padding ->
         SettingsList(padding) {
             item { KavalSectionHeader("Guardian Mode Settings", "Local MVP controls for live tracking and journey visibility.") }
             item { ToggleCard("Guardian mode", state.journeyStatus, state.guardianModeActive, onGuardianModeChange) }
-            item { ToggleCard("Live-link sharing", "Guardian links can be included in SOS and journey SMS.", liveLinks) { liveLinks = it } }
+            item { ToggleCard("Live-link sharing", "Share live location during SOS and send guardians the link by SMS.", state.liveLinkSharingEnabled, onLiveLinkSharingChange) }
             item { ToggleCard("Journey visibility", "Show journey phase and ETA where technically available.", journeyVisibility) { journeyVisibility = it } }
             item {
                 KavalGlassCard {
@@ -1359,7 +1361,7 @@ fun PrivacyDataScreen(
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("Clear inactive logs?") },
-            text = { Text("This removes completed incident logs and SMS status rows from this device. Active emergency records are kept.") },
+            text = { Text("This removes completed incident logs and SMS status rows from this device. Active emergency records and incidents with a saved recording are kept.") },
             confirmButton = {
                 TextButton(onClick = { onClearInactiveLogs(); confirmClear = false }) { Text("Clear") }
             },
@@ -1815,7 +1817,8 @@ private fun android.content.Context.kavalVibrator(): Vibrator? {
 
 @Composable
 fun EmergencyCountdownScreen(onCancel: () -> Unit, onTriggered: () -> Unit) {
-    var count by remember { mutableIntStateOf(3) }
+    // Survives rotation: a phone being turned must not keep postponing the alert.
+    var count by rememberSaveable { mutableIntStateOf(3) }
     val context = LocalContext.current
     val view = LocalView.current
     DisposableEffect(Unit) {

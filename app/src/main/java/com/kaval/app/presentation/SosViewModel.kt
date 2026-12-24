@@ -9,11 +9,13 @@ import android.telephony.SubscriptionManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kaval.app.KavalApplication
+import com.kaval.app.data.local.entities.EmergencySessionRecoveryResult
+import com.kaval.app.data.remote.TrackingUploadStatus
 import com.kaval.app.data.sms.SmsDeliveryStatusReceiver
 import com.kaval.app.domain.model.EmergencyInput
 import com.kaval.app.domain.model.EmergencyAlert
 import com.kaval.app.domain.model.EmergencyLocation
-import com.kaval.app.domain.model.EmergencyLocationStatus
+import com.kaval.app.domain.model.EmergencySms
 import com.kaval.app.domain.model.GuardStateMachine
 import com.kaval.app.domain.model.KavalLocation
 import com.kaval.app.domain.model.LocationStatus
@@ -21,11 +23,10 @@ import com.kaval.app.domain.model.LocationPermissionLevel
 import com.kaval.app.domain.model.TrustedContact
 import com.kaval.app.domain.model.TriggerMethod
 import com.kaval.app.service.KavalForegroundService
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import kotlinx.coroutines.withTimeoutOrNull
 
 class SosViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as KavalApplication
@@ -33,6 +34,10 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
     private val locationTracker = app.locationTracker
     private val trackingClient = app.trackingClient
 
+    /**
+     * Starts protection with the permissions the user has already given.
+     * Missing ones are asked for afterwards: see [sendSosSms] and [startAudioEvidence].
+     */
     fun trigger(
         state: KavalUiState,
         smsPermissionGranted: Boolean,
@@ -41,8 +46,7 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
     ) = viewModelScope.launch {
         val latestLocationState = locationTracker.state.value
         val location = latestLocationState.location
-        val contacts = state.contacts
-            .mapNotNull { contact -> normalizePhoneNumber(contact.phoneNumber)?.let { contact to it } }
+        val contacts = state.smsReadyContacts()
         val permissionStatus = if (state.demoMode) "not_required" else if (smsPermissionGranted) "granted" else "denied"
         val initialSmsStatus = when {
             state.demoMode -> "demo_blocked"
@@ -58,6 +62,7 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
         val locationAttached = location != null && latestLocationState.status != LocationStatus.PERMISSION_NEEDED
         val trackingToken = if (
             !state.demoMode &&
+            state.liveLinkSharingEnabled &&
             trackingClient.isBackendConfigured &&
             trackingClient.isGuardianWebConfigured &&
             state.locationState.permissionLevel != LocationPermissionLevel.NONE
@@ -67,8 +72,8 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
             null
         }
         val trackingUrl = trackingToken?.let(trackingClient::trackingUrl)
-        val message = buildSosMessage(state, location, trackingUrl)
         val triggeredAt = System.currentTimeMillis()
+        val message = EmergencySms.sosMessage(state.profile, location, trackingUrl, triggeredAt)
         val incidentId = repository.saveAlert(
             EmergencyAlert(
                 type = MESSAGE_TYPE,
@@ -132,25 +137,78 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
                 if (!state.demoMode) {
                     runCatching { locationTracker.refreshLocation() }
                     val resolved = locationTracker.state.value.location
-                    val updatedSession = GuardStateMachine.reduce(
-                        autoProtectionSession,
+                    val now = System.currentTimeMillis()
+                    // The fix can take half a minute. By then the user may have
+                    // answered GUARD or ended SOS, and neither may be undone.
+                    val stillActive = repository.updateActiveEmergencySession(
+                        incidentId,
+                        now,
                         EmergencyInput.LocationUpdated(
-                            resolved?.toEmergencyLocation(isLastKnown = false, nowMillis = System.currentTimeMillis())
+                            resolved?.toEmergencyLocation(isLastKnown = false, nowMillis = now)
                                 ?: EmergencyLocation.unavailable(),
-                            System.currentTimeMillis()
+                            now
                         )
                     )
-                    repository.saveActiveEmergencySession(incidentId, updatedSession)
-                    if (location == null && resolved != null && smsPermissionGranted && contacts.isNotEmpty()) {
-                        sendGuardianUpdate(
-                            state,
-                            "LOCATION_UPDATE",
-                            "Updated emergency location is now available."
-                        )
+                    val sentWithoutFreshLocation = location == null || EmergencySms.isStale(location, triggeredAt)
+                    val hasFreshLocation = resolved != null && !EmergencySms.isStale(resolved, now)
+                    if (stillActive && sentWithoutFreshLocation && hasFreshLocation && smsPermissionGranted && contacts.isNotEmpty()) {
+                        sendGuardianUpdate(state, "LOCATION_UPDATE", LOCATION_UPDATE_TEXT)
                     }
                 }
             }
         }
+    }
+
+    /** Sends the SOS message of [incidentId] once the user has granted SMS permission during the emergency. */
+    fun sendSosSms(state: KavalUiState, incidentId: Long) = viewModelScope.launch {
+        val contacts = state.smsReadyContacts()
+        if (state.demoMode || contacts.isEmpty() || !repository.isEmergencyActive(incidentId)) return@launch
+        val message = state.alerts.firstOrNull { it.id == incidentId }?.message ?: return@launch
+        // Also guards against sending the same SOS twice.
+        if (!repository.markSmsPermissionGranted(incidentId)) return@launch
+        sendMultipartSms(incidentId, contacts, message, MESSAGE_TYPE)
+
+        // The text dates from the moment SOS started; a fix may have come since.
+        val location = locationTracker.state.value.location
+        if (location != null && !message.contains(location.mapsLink) && !EmergencySms.isStale(location, System.currentTimeMillis())) {
+            sendGuardianUpdate(state, "LOCATION_UPDATE", LOCATION_UPDATE_TEXT)
+        }
+    }
+
+    /** Adds the audio recording once the user has granted the microphone during the emergency. */
+    fun startAudioEvidence(state: KavalUiState, incidentId: Long) = viewModelScope.launch {
+        if (state.demoMode || !repository.isEmergencyActive(incidentId)) return@launch
+        runCatching {
+            KavalForegroundService.start(
+                context = app,
+                incidentId = incidentId,
+                trackingToken = null,
+                displayName = state.profile.name,
+                recordAudio = true
+            )
+        }
+    }
+
+    /**
+     * After the app was killed and reopened, returns the emergency that is
+     * still open and picks up its live tracking again.
+     */
+    suspend fun resumeActiveEmergency(): Long? {
+        val recovered = repository.recoverActiveEmergencySession(System.currentTimeMillis())
+            as? EmergencySessionRecoveryResult.Recovered ?: return null
+        val token = trackingClient.activeTrackingToken()
+        if (token != null && locationTracker.hasPermission()) {
+            runCatching {
+                KavalForegroundService.start(
+                    context = app,
+                    incidentId = recovered.incidentId,
+                    trackingToken = token,
+                    displayName = repository.profile.first().name,
+                    recordAudio = false
+                )
+            }
+        }
+        return recovered.incidentId
     }
 
     fun sendGuardianUpdate(
@@ -158,27 +216,32 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
         messageType: String,
         update: String
     ) = viewModelScope.launch {
-        val contacts = state.contacts
-            .mapNotNull { contact -> normalizePhoneNumber(contact.phoneNumber)?.let { contact to it } }
+        val contacts = state.smsReadyContacts()
         if (state.demoMode || contacts.isEmpty()) return@launch
 
-        locationTracker.refreshLocation()
+        // A guardian update is worth more than a perfect fix: refreshing can take
+        // half a minute, and the last known position is available at once.
+        withTimeoutOrNull(UPDATE_LOCATION_WAIT_MS) { locationTracker.refreshLocation() }
         val location = locationTracker.state.value.location
-        val message = buildList {
-            add("Kaval emergency update: $update")
-            add("User: ${state.profile.name.ifBlank { "Kaval User" }}")
-            add("Location: ${location?.mapsLink ?: "unavailable"}")
-            trackingClient.activeTrackingToken()
-                ?.let(trackingClient::trackingUrl)
-                ?.let { add("Live: $it") }
-        }.joinToString("\n")
+        val now = System.currentTimeMillis()
+        val message = EmergencySms.updateMessage(
+            profile = state.profile,
+            update = update,
+            location = location,
+            trackingUrl = trackingClient.activeTrackingToken()
+                // Only link to a session the server has confirmed.
+                ?.takeIf { TrackingUploadStatus.state.value.lastSuccessAtMillis != null }
+                ?.let(trackingClient::trackingUrl),
+            nowMillis = now
+        )
         val incidentId = repository.saveAlert(
             EmergencyAlert(
                 type = messageType,
                 title = messageType.replace('_', ' '),
                 message = message,
-                timestamp = System.currentTimeMillis(),
-                status = "Active",
+                timestamp = now,
+                // The safe message, and any update that finishes after it, belongs to a closed incident.
+                status = if (messageType == SAFE_MESSAGE_TYPE || !repository.hasActiveEmergency()) "Completed" else "Active",
                 locationLabel = if (location != null) "Location attached" else "Location unavailable",
                 contactsNotified = 0,
                 isDemo = false,
@@ -261,6 +324,11 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun KavalUiState.smsReadyContacts(): List<Pair<TrustedContact, String>> =
+        contacts.mapNotNull { contact ->
+            EmergencySms.normalizePhoneNumber(contact.phoneNumber)?.let { contact to it }
+        }
+
     private fun statusPendingIntent(
         action: String,
         incidentId: Long,
@@ -290,48 +358,6 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    private fun buildSosMessage(
-        state: KavalUiState,
-        location: KavalLocation?,
-        trackingUrl: String?
-    ): String {
-        val profileName = state.profile.name.trim().ifBlank { "Kaval User" }
-        val customMessage = state.profile.emergencyNote
-            .lines()
-            .joinToString(" ") { it.trim() }
-            .replace(Regex(" +"), " ")
-            .trim()
-            .ifBlank { "I may be in danger. Please check on me immediately." }
-            .take(MAX_CUSTOM_MESSAGE_LENGTH)
-        val time = SimpleDateFormat("HH:mm dd/MM/yyyy", Locale.getDefault()).format(Date())
-
-        return buildList {
-            add("SOS: $profileName needs help.")
-            add(customMessage)
-            if (location != null) {
-                add("Location: ${location.mapsLink}")
-            } else {
-                add("Location unavailable - GPS off or no signal")
-            }
-            trackingUrl?.let { add("Live tracking: $it") }
-            add("Time: $time")
-            add("Sent via Kaval")
-        }.joinToString("\n")
-    }
-
-    private fun normalizePhoneNumber(raw: String): String? {
-        val trimmed = raw.trim()
-        val digits = trimmed.filter(Char::isDigit)
-        return when {
-            trimmed.startsWith("+") && digits.length in 8..15 -> "+$digits"
-            digits.length == 10 -> "+91$digits"
-            digits.length == 11 && digits.startsWith("0") -> "+91${digits.drop(1)}"
-            digits.length == 12 && digits.startsWith("91") -> "+$digits"
-            digits.length in 8..15 -> "+$digits"
-            else -> null
-        }
-    }
-
     private fun KavalLocation.toEmergencyLocation(
         isLastKnown: Boolean,
         nowMillis: Long
@@ -351,6 +377,8 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private const val MESSAGE_TYPE = "SOS"
-        private const val MAX_CUSTOM_MESSAGE_LENGTH = 120
+        private const val LOCATION_UPDATE_TEXT = "Updated emergency location is now available."
+        const val SAFE_MESSAGE_TYPE = "I_AM_SAFE"
+        private const val UPDATE_LOCATION_WAIT_MS = 5_000L
     }
 }

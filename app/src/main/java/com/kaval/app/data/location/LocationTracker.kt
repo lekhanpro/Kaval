@@ -35,6 +35,16 @@ class LocationTracker(context: Context) {
 
     val state: StateFlow<KavalLocationState> = mutableState.asStateFlow()
 
+    fun hasPermission(): Boolean = currentPermissionLevel() != LocationPermissionLevel.NONE
+
+    /** Takes a fix from the emergency service, so the app shows what guardians are sent. */
+    fun onEmergencyLocation(location: Location) {
+        val permissionLevel = currentPermissionLevel()
+        if (permissionLevel != LocationPermissionLevel.NONE) {
+            publishLocation(location, permissionLevel, isFresh = true)
+        }
+    }
+
     fun refreshPermissionState() {
         val permissionLevel = currentPermissionLevel()
         if (permissionLevel == LocationPermissionLevel.NONE) {

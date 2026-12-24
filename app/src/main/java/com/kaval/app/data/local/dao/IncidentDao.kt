@@ -150,16 +150,42 @@ interface IncidentDao {
         refreshSummary(incidentId)
     }
 
+    /** Called when the user ends SOS. Until then every record of the incident is kept from cleanup. */
+    @Query("UPDATE incident_log SET status = 'Completed' WHERE status = 'Active'")
+    suspend fun completeActiveIncidents()
+
+    @Query("""
+        UPDATE incident_log SET
+            permissionStatus = 'granted',
+            smsStatus = 'queued',
+            errorReason = NULL
+        WHERE id = :incidentId AND permissionStatus = 'denied'
+    """)
+    suspend fun markSmsPermissionGranted(incidentId: Long): Int
+
+    /** Applies [transform] to the stored session, unless it has been closed or replaced meanwhile. */
+    @Transaction
+    suspend fun updateActiveEmergencySession(
+        incidentId: Long,
+        transform: (ActiveEmergencySessionEntity) -> ActiveEmergencySessionEntity?
+    ): Boolean {
+        val current = activeEmergencySession()?.takeIf { it.incidentId == incidentId } ?: return false
+        transform(current)?.let { upsertActiveEmergencySession(it) }
+        return true
+    }
+
     @Query("DELETE FROM sms_deliveries WHERE incidentId IN (SELECT id FROM incident_log WHERE timestamp < :cutoff AND status != 'Active' AND audioFilePath IS NULL)")
     suspend fun deleteSmsDeliveriesBefore(cutoff: Long)
 
     @Query("DELETE FROM incident_log WHERE timestamp < :cutoff AND status != 'Active' AND audioFilePath IS NULL")
     suspend fun deleteCompletedIncidentsBefore(cutoff: Long)
 
-    @Query("DELETE FROM sms_deliveries WHERE incidentId IN (SELECT id FROM incident_log WHERE status != 'Active')")
+    // An incident with a recording is kept, like in the scheduled cleanup:
+    // deleting the row would strand the audio file where nobody can reach it.
+    @Query("DELETE FROM sms_deliveries WHERE incidentId IN (SELECT id FROM incident_log WHERE status != 'Active' AND audioFilePath IS NULL)")
     suspend fun deleteSmsDeliveriesForInactiveIncidents()
 
-    @Query("DELETE FROM incident_log WHERE status != 'Active'")
+    @Query("DELETE FROM incident_log WHERE status != 'Active' AND audioFilePath IS NULL")
     suspend fun deleteInactiveIncidents()
 
     @Transaction

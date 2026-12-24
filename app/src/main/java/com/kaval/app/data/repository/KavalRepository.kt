@@ -11,7 +11,9 @@ import com.kaval.app.data.local.entities.toDomain
 import com.kaval.app.data.local.entities.toEntity
 import com.kaval.app.domain.model.AppearanceSettings
 import com.kaval.app.domain.model.EmergencyAlert
+import com.kaval.app.domain.model.EmergencyInput
 import com.kaval.app.domain.model.EmergencySessionState
+import com.kaval.app.domain.model.GuardStateMachine
 import com.kaval.app.domain.model.IncidentLifecycle
 import com.kaval.app.domain.model.TrustedContact
 import com.kaval.app.domain.model.UserProfile
@@ -26,6 +28,7 @@ class KavalRepository(
     val alerts = incidentDao.observeIncidents().map { items -> items.map { it.toDomain() } }
     val demoMode = preferences.demoMode
     val audioEvidenceEnabled = preferences.audioEvidenceEnabled
+    val liveLinkSharingEnabled = preferences.liveLinkSharingEnabled
     val logRetentionDays = preferences.logRetentionDays
     val profile = preferences.profile
     val appearance = preferences.appearance
@@ -63,6 +66,25 @@ class KavalRepository(
 
     suspend fun recoverActiveEmergencySession(nowMillis: Long): EmergencySessionRecoveryResult =
         incidentDao.activeEmergencySession().recoverEmergencySession(nowMillis)
+
+    /**
+     * Feeds a late result into the stored session without undoing what the user
+     * has done since. False when that emergency is no longer active.
+     */
+    suspend fun updateActiveEmergencySession(
+        incidentId: Long,
+        nowMillis: Long,
+        input: EmergencyInput
+    ): Boolean = incidentDao.updateActiveEmergencySession(incidentId) { stored ->
+        (stored.recoverEmergencySession(nowMillis) as? EmergencySessionRecoveryResult.Recovered)?.let {
+            GuardStateMachine.reduce(it.state, input).toActiveEntity(incidentId, stored.escalationDeadlineAtMillis)
+        }
+    }
+
+    suspend fun hasActiveEmergency(): Boolean = incidentDao.activeEmergencySession() != null
+
+    suspend fun isEmergencyActive(incidentId: Long): Boolean =
+        incidentDao.activeEmergencySession()?.incidentId == incidentId
 
     suspend fun clearActiveEmergencySession() = incidentDao.clearActiveEmergencySession()
 
@@ -109,12 +131,19 @@ class KavalRepository(
         incidentId, contactId, messageType, status, partIndex, partCount
     )
 
+    suspend fun completeActiveIncidents() = incidentDao.completeActiveIncidents()
+
+    /** False when the incident was not waiting for SMS permission. */
+    suspend fun markSmsPermissionGranted(incidentId: Long): Boolean =
+        incidentDao.markSmsPermissionGranted(incidentId) > 0
+
     suspend fun setIncidentAudioPath(incidentId: Long, path: String?) {
         incidentDao.updateAudioFilePath(incidentId, path)
     }
 
     suspend fun setDemoMode(enabled: Boolean) = preferences.setDemoMode(enabled)
     suspend fun setAudioEvidenceEnabled(enabled: Boolean) = preferences.setAudioEvidenceEnabled(enabled)
+    suspend fun setLiveLinkSharingEnabled(enabled: Boolean) = preferences.setLiveLinkSharingEnabled(enabled)
     suspend fun setLogRetentionDays(days: Int) = preferences.setLogRetentionDays(days)
     suspend fun deleteOldCompletedLogs(cutoff: Long) = incidentDao.deleteOldCompletedLogs(cutoff)
     suspend fun clearInactiveLogs() = incidentDao.clearInactiveLogs()

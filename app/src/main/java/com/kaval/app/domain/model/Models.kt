@@ -107,9 +107,3 @@ data class AppearanceSettings(
     val motionLevel: String = "Standard Motion",
     val textSize: String = "Standard"
 )
-
-data class SafetyStatus(
-    val status: String = "You are currently safe",
-    val locationSharingActive: Boolean = false,
-    val riskLevel: String = "Safe Zone"
-)
