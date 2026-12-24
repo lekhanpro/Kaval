@@ -6,10 +6,20 @@
     <meta name="robots" content="noindex,nofollow">
     <meta name="referrer" content="no-referrer">
     <title>Live safety session | Kaval</title>
-    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.css">
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.css"
+      integrity="sha384-Nq6PQ+9vJPvw7U/VfDELyrWoGQMsy0gi6QShhaSrGzkpF5KkM40csg2leky+YMTd"
+      crossorigin="anonymous"
+    >
     <link rel="stylesheet" href="/styles.css">
-    <script src="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.js" defer></script>
-    <script src="/track.js" defer></script>
+    <script
+      src="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.js"
+      integrity="sha384-/L1njH4bbgNt9Uk3HwJ272N9fxJzRBQCxhtwGkZiqgl+Nxpq2ETUNZhNMNV1RgyW"
+      crossorigin="anonymous"
+      defer
+    ></script>
+    <script src="/track.js" type="module"></script>
   </head>
   <body>
     <main class="tracking-shell">
@@ -18,7 +28,7 @@
           <p class="eyebrow">Kaval live safety session</p>
           <h1 id="person-name">Connecting securely</h1>
         </div>
-        <span id="live-state" class="state state-waiting">Waiting</span>
+        <span id="live-state" class="state state-waiting" role="status">Waiting</span>
       </header>
 
       <section class="map-region" aria-label="Live location map">
@@ -42,14 +52,25 @@
       </section>
 
       <p id="stale-warning" class="warning" hidden></p>
-      <p id="fatal-message" class="fatal" hidden></p>
+      <p id="fatal-message" class="fatal" role="alert" hidden></p>
 
       <section class="actions" aria-label="Emergency actions">
         <a class="action action-primary" href="tel:112">Call 112</a>
         <button id="refresh-button" class="action action-secondary" type="button">
           Refresh location
         </button>
+        <a
+          id="maps-link"
+          class="action action-secondary action-wide"
+          target="_blank"
+          rel="noopener noreferrer"
+          hidden
+        >Open in Google Maps</a>
       </section>
+
+      <noscript>
+        <p class="fatal">This page needs JavaScript to show the live location.</p>
+      </noscript>
 
       <p class="privacy-note">
         This page shows an expiring safety session. Do not forward this link.
